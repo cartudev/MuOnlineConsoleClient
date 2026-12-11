@@ -2,11 +2,15 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -63,6 +67,12 @@ namespace MuOnlineConsole.GUI.ViewModels
         // Map related collections and properties
         [ObservableProperty] private ObservableCollection<MapObjectViewModel> _mapObjects = new();
         private readonly ConcurrentDictionary<ushort, MapObjectViewModel> _mapObjectDictionary = new();
+
+        /// <summary>
+        /// Semi-transparent overlay showing blocked terrain cells for the current map.
+        /// </summary>
+        [ObservableProperty] private Bitmap? _terrainOverlay;
+        private int _terrainOverlayMapId = -1;
 
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(MapWidth))]
@@ -428,11 +438,75 @@ namespace MuOnlineConsole.GUI.ViewModels
         /// <summary>
         /// Updates the character stats display in the UI.
         /// </summary>
+        /// <summary>
+        /// Builds a semi-transparent bitmap with the blocked cells of the current map,
+        /// so the map view shows walls and not just the object dots.
+        /// </summary>
+        private void RefreshTerrainOverlay()
+        {
+            ushort mapId = _characterState.MapId;
+            if (_terrainOverlayMapId == mapId)
+            {
+                return;
+            }
+
+            _terrainOverlayMapId = mapId;
+
+            try
+            {
+                string path = Path.Combine(AppContext.BaseDirectory, "maps", $"{mapId}.att");
+                var terrain = TerrainMap.TryLoad(path);
+                if (terrain == null)
+                {
+                    TerrainOverlay = null;
+                    return;
+                }
+
+                var bitmap = new WriteableBitmap(new PixelSize(256, 256), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+                var buffer = new byte[256 * 256 * 4];
+
+                for (int y = 0; y < 256; y++)
+                {
+                    int row = 255 - y; // The map view flips Y.
+                    for (int x = 0; x < 256; x++)
+                    {
+                        if (terrain.IsWalkable(x, y))
+                        {
+                            continue;
+                        }
+
+                        int index = ((row * 256) + x) * 4;
+                        buffer[index] = 0x35;     // B
+                        buffer[index + 1] = 0x35; // G
+                        buffer[index + 2] = 0xC8; // R
+                        buffer[index + 3] = 0xFF; // A
+                    }
+                }
+
+                using (var framebuffer = bitmap.Lock())
+                {
+                    for (int row = 0; row < 256; row++)
+                    {
+                        Marshal.Copy(buffer, row * 256 * 4, framebuffer.Address + (row * framebuffer.RowBytes), 256 * 4);
+                    }
+                }
+
+                TerrainOverlay = bitmap;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not build the terrain overlay for map {MapId}.", mapId);
+                TerrainOverlay = null;
+            }
+        }
+
         // --- Modification of the UpdateStatsDisplay Method ---
         public void UpdateStatsDisplay()
         {
             Dispatcher.UIThread.InvokeAsync(() =>
             {
+                RefreshTerrainOverlay();
+
                 // Update list for the Stats tab (remains unchanged)
                 CharacterStatsList.Clear();
                 if (IsInGame)
@@ -661,7 +735,20 @@ namespace MuOnlineConsole.GUI.ViewModels
                     else { mapType = MapObjectType.PlayerOther; color = Brushes.White; toolTipBase = $"Player ({p.Name})"; }
                     break;
                 case NpcScopeObject n:
-                    mapType = MapObjectType.NpcQuest; color = Brushes.LightGreen; toolTipBase = NpcDatabase.GetNpcName(n.TypeNumber);
+                    // In Season 6, town NPCs use type numbers from 240 upwards; monsters are below that.
+                    if (n.TypeNumber < 240)
+                    {
+                        mapType = MapObjectType.MonsterNormal;
+                        color = Brushes.OrangeRed;
+                        size = 6;
+                        toolTipBase = $"Monster (type {n.TypeNumber})";
+                    }
+                    else
+                    {
+                        mapType = MapObjectType.NpcQuest;
+                        color = Brushes.LightGreen;
+                        toolTipBase = NpcDatabase.GetNpcName(n.TypeNumber);
+                    }
                     break;
                 case ItemScopeObject i:
                     mapType = MapObjectType.Item; color = Brushes.Cyan; toolTipBase = i.ItemDescription; size = 3;
