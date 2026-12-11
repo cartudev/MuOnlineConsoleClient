@@ -25,6 +25,28 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
             _targetVersion = targetVersion; // Store it
         }
 
+        [PacketHandler(0x11, PacketRouter.NoSubCode)] // ObjectHit (damage)
+        public Task HandleObjectHitAsync(Memory<byte> packet)
+        {
+            try
+            {
+                var span = packet.Span;
+                if (span.Length >= 10)
+                {
+                    ushort objectId = (ushort)((span[3] << 8) | span[4]);
+                    ushort damage = (ushort)((span[5] << 8) | span[6]);
+                    byte kind = span[7];
+                    _logger.LogInformation("💥 ObjectHit: object=0x{ObjectId:X4} ({Dec}) damage={Damage} kind={Kind}",
+                        objectId, objectId, damage, kind & 0x0F);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error parsing ObjectHit.");
+            }
+            return Task.CompletedTask;
+        }
+
         [PacketHandler(0xF1, 0x00)] // GameServerEntered
         public Task HandleGameServerEnteredAsync(Memory<byte> packet)
         {

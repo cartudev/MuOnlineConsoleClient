@@ -103,6 +103,42 @@ namespace MuOnlineConsole.Networking.PacketHandling
         }
 
         /// <summary>
+        /// Builds a hit (melee attack) request packet targeting the specified object.
+        /// </summary>
+        /// <param name="writer">The buffer writer to which the packet will be written.</param>
+        /// <param name="targetId">The target object id.</param>
+        /// <param name="attackAnimation">The attack animation number.</param>
+        /// <param name="direction">The looking direction (0=W .. 7=NW).</param>
+        /// <returns>The size of the built packet in bytes.</returns>
+        public static int BuildHitRequestPacket(IBufferWriter<byte> writer, ushort targetId, byte attackAnimation, byte direction)
+        {
+            int packetSize = HitRequest.Length;
+            var memory = writer.GetMemory(packetSize).Slice(0, packetSize);
+            var packet = new HitRequest(memory);
+            packet.TargetId = targetId;
+            packet.AttackAnimation = attackAnimation;
+            packet.LookingDirection = direction;
+            return packetSize;
+        }
+
+        /// <summary>
+        /// Builds a targeted skill request packet.
+        /// </summary>
+        /// <param name="writer">The buffer writer to which the packet will be written.</param>
+        /// <param name="skillId">The skill id to cast.</param>
+        /// <param name="targetId">The target object id.</param>
+        /// <returns>The size of the built packet in bytes.</returns>
+        public static int BuildTargetedSkillPacket(IBufferWriter<byte> writer, ushort skillId, ushort targetId)
+        {
+            int packetSize = TargetedSkill.Length;
+            var memory = writer.GetMemory(packetSize).Slice(0, packetSize);
+            var packet = new TargetedSkill(memory);
+            packet.SkillId = skillId;
+            packet.TargetId = targetId;
+            return packetSize;
+        }
+
+        /// <summary>
         /// Builds a walk request packet with a sequence of directions.
         /// </summary>
         /// <param name="writer">The buffer writer to which the packet will be written.</param>

@@ -40,6 +40,7 @@ namespace MuOnlineConsole.Client
         private List<ServerInfo> _serverList = new();
         private List<(string Name, CharacterClassNumber Class)>? _pendingCharacterSelection = null;
         private bool _isWalking = false;
+        private CancellationTokenSource? _farmCts;
         private CancellationTokenSource? _cancellationTokenSource;
         private readonly Dictionary<byte, byte> _serverDirectionMap;
 
@@ -83,6 +84,7 @@ namespace MuOnlineConsole.Client
         public async Task RunAsync()
         {
             _viewModel.AddLogMessage("🚀 Starting client execution (GUI Mode)...", LogLevel.Information);
+            StartFileCommandWatcher();
             _cancellationTokenSource = new CancellationTokenSource();
             var cancellationToken = _cancellationTokenSource.Token;
 
@@ -347,6 +349,13 @@ namespace MuOnlineConsole.Client
                 return;
             }
 
+            // Scriptable entry point: connect to the Connect Server without clicking the UI.
+            if (command == "cs")
+            {
+                await ConnectToConnectServerAsync();
+                return;
+            }
+
             // Route command based on current state
             if (_currentState >= ClientConnectionState.ConnectedToGameServer && _currentState != ClientConnectionState.Disconnected) // Stany od ConnectedToGameServer wzwyż
             {
@@ -377,6 +386,13 @@ namespace MuOnlineConsole.Client
                 case "walkto": await HandleWalkToCommandAsync(args); break;
                 case "walk": await HandleWalkCommandAsync(args); break;
                 case "pickup": await HandlePickupCommandAsync(args); break;
+                case "monsters": ListNearbyMonsters(); break;
+                case "state": LogCurrentState(); break;
+                case "farm": StartFarm(); break;
+                case "stopfarm": StopFarm(); break;
+                case "attack": await HandleAttackCommandAsync(args); break;
+                case "skill": await HandleSkillCommandAsync(args); break;
+                case "skillnear": await HandleSkillNearCommandAsync(args); break;
                 case "select": // DODAJ TEN CASE
                     if (_currentState == ClientConnectionState.ConnectedToGameServer) // Sprawdź, czy jesteśmy w stanie wyboru postaci
                     {
@@ -496,6 +512,223 @@ namespace MuOnlineConsole.Client
             else { _viewModel.AddLogMessage("Usage: pickup <near | ItemID>", LogLevel.Warning); }
         }
 
+        private void LogCurrentState()
+        {
+            _logger.LogInformation("STATE map={Map} pos=({X},{Y}) level={Level} exp={Exp}/{NextExp} hp={Hp}/{MaxHp} mp={Mp}/{MaxMp}",
+                _characterState.MapId,
+                _characterState.PositionX,
+                _characterState.PositionY,
+                _characterState.Level,
+                _characterState.Experience,
+                _characterState.ExperienceForNextLevel,
+                _characterState.CurrentHealth,
+                _characterState.MaximumHealth,
+                _characterState.CurrentMana,
+                _characterState.MaximumMana);
+        }
+
+        private void ListNearbyMonsters()
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot list monsters - not in game.", LogLevel.Warning); return; }
+            var npcs = _scopeManager.GetScopeItems(ScopeObjectType.Npc)
+                .OfType<NpcScopeObject>()
+                .Where(n => n.PositionX != 0 || n.PositionY != 0)
+                .Select(n => new
+                {
+                    n.Id,
+                    n.TypeNumber,
+                    n.Name,
+                    n.PositionX,
+                    n.PositionY,
+                    Distance = Math.Sqrt(Math.Pow(n.PositionX - (int)_characterState.PositionX, 2) + Math.Pow(n.PositionY - (int)_characterState.PositionY, 2))
+                })
+                .OrderBy(n => n.Distance)
+                .Take(15)
+                .ToList();
+
+            if (npcs.Count == 0) { _viewModel.AddLogMessage("No NPCs/monsters in scope.", LogLevel.Information); return; }
+            _viewModel.AddLogMessage($"👾 Nearby objects ({npcs.Count}) around ({_characterState.PositionX},{_characterState.PositionY}):", LogLevel.Information);
+            foreach (var n in npcs)
+            {
+                string dist = n.Distance.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+                _viewModel.AddLogMessage($"  ID {n.Id:X4} (dec {n.Id}) type {n.TypeNumber} '{n.Name}' at ({n.PositionX},{n.PositionY}) d={dist}", LogLevel.Information);
+                _logger.LogInformation("MONSTER id={Id} dec={Dec} type={Type} name='{Name}' x={X} y={Y} d={D}",
+                    n.Id, n.Id, n.TypeNumber, n.Name, n.PositionX, n.PositionY, dist);
+            }
+        }
+
+        private async Task HandleAttackCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot attack - not in game.", LogLevel.Warning); return; }
+            if (args.Length == 1 && ushort.TryParse(args[0], out ushort targetId))
+            {
+                byte direction = GetDirectionToTarget(targetId);
+                _viewModel.AddLogMessage($"⚔️ Attacking target {targetId:X4} (dir {direction})...", LogLevel.Information);
+                await _characterService.SendHitRequestAsync(targetId, 0, direction);
+            }
+            else { _viewModel.AddLogMessage("Usage: attack <targetId>", LogLevel.Warning); }
+        }
+
+        private async Task HandleSkillCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot cast - not in game.", LogLevel.Warning); return; }
+            if (args.Length == 2 && ushort.TryParse(args[0], out ushort skillId) && ushort.TryParse(args[1], out ushort targetId))
+            {
+                _viewModel.AddLogMessage($"✨ Casting skill {skillId} at target {targetId:X4}...", LogLevel.Information);
+                await _characterService.SendTargetedSkillAsync(skillId, targetId);
+            }
+            else { _viewModel.AddLogMessage("Usage: skill <skillId> <targetId>", LogLevel.Warning); }
+        }
+
+        private async Task HandleSkillNearCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot cast - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 1 || !ushort.TryParse(args[0], out ushort skillId))
+            {
+                _viewModel.AddLogMessage("Usage: skillnear <skillId>", LogLevel.Warning);
+                return;
+            }
+            var target = FindNearestNpc(3);
+            if (target == null) { _viewModel.AddLogMessage("No target in range.", LogLevel.Information); return; }
+            _viewModel.AddLogMessage($"✨ Casting skill {skillId} at nearest '{target.Name}' {target.Id:X4} ({target.PositionX},{target.PositionY})...", LogLevel.Information);
+            await _characterService.SendTargetedSkillAsync(skillId, target.Id);
+        }
+
+        private NpcScopeObject? FindNearestNpc(double maxDistance)
+        {
+            return _scopeManager.GetScopeItems(ScopeObjectType.Npc)
+                .OfType<NpcScopeObject>()
+                .Where(n => n.PositionX != 0 || n.PositionY != 0)
+                .Select(n => new
+                {
+                    Obj = n,
+                    Distance = Math.Sqrt(Math.Pow(n.PositionX - (int)_characterState.PositionX, 2) + Math.Pow(n.PositionY - (int)_characterState.PositionY, 2))
+                })
+                .Where(x => x.Distance <= maxDistance)
+                .OrderBy(x => x.Distance)
+                .Select(x => x.Obj)
+                .FirstOrDefault();
+        }
+
+        // Lorencia hunting monster types (0..14); town NPCs use higher type numbers.
+        private static readonly HashSet<ushort> HuntableTypes = new(Enumerable.Range(0, 15).Select(i => (ushort)i));
+
+        private NpcScopeObject? FindNearestMonster(double maxDistance)
+        {
+            return _scopeManager.GetScopeItems(ScopeObjectType.Npc)
+                .OfType<NpcScopeObject>()
+                .Where(n => HuntableTypes.Contains(n.TypeNumber))
+                .Where(n => n.PositionX != 0 || n.PositionY != 0)
+                .Select(n => new
+                {
+                    Obj = n,
+                    Distance = Math.Sqrt(Math.Pow(n.PositionX - (int)_characterState.PositionX, 2) + Math.Pow(n.PositionY - (int)_characterState.PositionY, 2))
+                })
+                .Where(x => x.Distance <= maxDistance)
+                .OrderBy(x => x.Distance)
+                .Select(x => x.Obj)
+                .FirstOrDefault();
+        }
+
+        private byte GetDirectionToward(byte targetX, byte targetY)
+        {
+            int dx = targetX - _characterState.PositionX;
+            int dy = targetY - _characterState.PositionY;
+            if (dx == 0 && dy == 0) return 0;
+            double angle = Math.Atan2(dy, dx) * 180.0 / Math.PI;
+            int sector = (int)Math.Round(angle / 45.0);
+            sector %= 8; if (sector < 0) sector += 8;
+            return (byte)((sector + 4) % 8);
+        }
+
+        private void StartFarm()
+        {
+            if (_farmCts != null)
+            {
+                _viewModel.AddLogMessage("🌾 Farm is already running.", LogLevel.Warning);
+                return;
+            }
+
+            _farmCts = new CancellationTokenSource();
+            var token = _farmCts.Token;
+            _ = Task.Run(async () =>
+            {
+                _logger.LogInformation("🌾 Farm loop started.");
+                while (!token.IsCancellationRequested)
+                {
+                    try
+                    {
+                        if (!IsInGame)
+                        {
+                            await Task.Delay(1000, token);
+                            continue;
+                        }
+
+                        uint hp = _characterState.CurrentHealth;
+                        uint maxHp = Math.Max(1u, _characterState.MaximumHealth);
+                        if (hp * 100 / maxHp < 30)
+                        {
+                            _logger.LogWarning("🌾 Farm paused: low HP {Hp}/{Max}.", hp, maxHp);
+                            break;
+                        }
+
+                        var target = FindNearestMonster(2.0);
+                        if (target != null)
+                        {
+                            await _characterService.SendHitRequestAsync(target.Id, 0, GetDirectionToward(target.PositionX, target.PositionY));
+                        }
+                        else
+                        {
+                            var far = FindNearestMonster(8.0);
+                            if (far != null)
+                            {
+                                byte standardDir = GetDirectionToward(far.PositionX, far.PositionY);
+                                await _characterService.SendWalkRequestAsync(_characterState.PositionX, _characterState.PositionY, new[] { TranslateDirection(standardDir) });
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "💥 Farm loop error.");
+                    }
+
+                    try { await Task.Delay(2000, token); } catch (OperationCanceledException) { break; }
+                }
+
+                _logger.LogInformation("🌾 Farm loop stopped.");
+            }, token);
+        }
+
+        private void StopFarm()
+        {
+            if (_farmCts == null)
+            {
+                _viewModel.AddLogMessage("🌾 Farm is not running.", LogLevel.Information);
+                return;
+            }
+
+            _farmCts.Cancel();
+            _farmCts.Dispose();
+            _farmCts = null;
+            _logger.LogInformation("🌾 Farm stop requested.");
+        }
+
+        private byte GetDirectionToTarget(ushort targetId)
+        {
+            var target = _scopeManager.GetScopeItems(ScopeObjectType.Npc)
+                .FirstOrDefault(o => o.Id == targetId || o.RawId == targetId);
+            if (target == null) return 0;
+            int dx = target.PositionX - _characterState.PositionX;
+            int dy = target.PositionY - _characterState.PositionY;
+            if (dx == 0 && dy == 0) return 0;
+            double angle = Math.Atan2(dy, dx) * 180.0 / Math.PI; // 0 = East, 90 = North
+            int sector = (int)Math.Round(angle / 45.0);
+            sector %= 8; if (sector < 0) sector += 8;
+            // standard MU: 0=W, 1=SW, 2=S, 3=SE, 4=E, 5=NE, 6=N, 7=NW
+            return (byte)((sector + 4) % 8);
+        }
+
         // --- Metody pomocnicze (prywatne) ---
         public void SignalMovementHandled()
         {
@@ -520,6 +753,15 @@ namespace MuOnlineConsole.Client
             var translatedPath = path.Select(TranslateDirection).ToArray();
             if (translatedPath.Length == 0) return;
             _isWalking = true;
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(4500);
+                if (_isWalking)
+                {
+                    _logger.LogWarning("🚶 Walk lock watchdog released a stuck walk state.");
+                    _isWalking = false;
+                }
+            });
             try
             {
                 byte firstTranslatedStep = translatedPath[0];
@@ -674,6 +916,42 @@ namespace MuOnlineConsole.Client
         internal void UpdateConsoleTitle()
         {
             return;
+        }
+
+        /// <summary>
+        /// Watches /tmp/mucc_cmd for command lines and executes them.
+        /// This allows deterministic, script-driven control without GUI interaction.
+        /// </summary>
+        private void StartFileCommandWatcher()
+        {
+            const string commandFilePath = "/tmp/mucc_cmd";
+            _ = Task.Run(async () =>
+            {
+                while (true)
+                {
+                    try
+                    {
+                        if (File.Exists(commandFilePath))
+                        {
+                            string content = (await File.ReadAllTextAsync(commandFilePath)).Trim();
+                            try { File.Delete(commandFilePath); } catch { }
+                            foreach (var rawLine in content.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                string line = rawLine.Trim();
+                                if (line.Length == 0) continue;
+                                _logger.LogInformation("📥 File command: {Command}", line);
+                                await ProcessCommandAsync(line);
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "💥 File command watcher error.");
+                    }
+
+                    await Task.Delay(200);
+                }
+            });
         }
     }
 }

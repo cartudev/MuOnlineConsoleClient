@@ -108,6 +108,54 @@ namespace MuOnlineConsole.Networking.Services
         }
 
         /// <summary>
+        /// Sends a melee attack (HitRequest) against the specified target object.
+        /// </summary>
+        public async Task SendHitRequestAsync(ushort targetId, byte attackAnimation, byte direction)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send hit request.");
+                return;
+            }
+            _logger.LogInformation("⚔️ Sending HitRequest to target {TargetId:X4} (anim {Anim}, dir {Dir})...", targetId, attackAnimation, direction);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildHitRequestPacket(_connectionManager.Connection.Output, targetId, attackAnimation, direction)
+                );
+                _logger.LogInformation("✔️ HitRequest sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending HitRequest.");
+            }
+        }
+
+        /// <summary>
+        /// Sends a targeted skill cast against the specified target object.
+        /// </summary>
+        public async Task SendTargetedSkillAsync(ushort skillId, ushort targetId)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send skill request.");
+                return;
+            }
+            _logger.LogInformation("✨ Sending TargetedSkill id {SkillId} to target {TargetId:X4}...", skillId, targetId);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildTargetedSkillPacket(_connectionManager.Connection.Output, skillId, targetId)
+                );
+                _logger.LogInformation("✔️ TargetedSkill sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending TargetedSkill.");
+            }
+        }
+
+        /// <summary>
         /// Sends a request to the server to play an animation.
         /// </summary>
         /// <param name="rotation">The rotation direction for the animation.</param>
