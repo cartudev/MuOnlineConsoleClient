@@ -514,11 +514,21 @@ namespace MuOnlineConsole.Client
 
             _isWalking = true;
             var blockedMoves = new HashSet<(int X, int Y, byte Direction)>();
+            var blockedCells = new HashSet<(int X, int Y)>();
+            var failures = new Dictionary<(int X, int Y), int>();
+            var started = DateTime.UtcNow;
+            const int maxChunk = 10;
 
             try
             {
-                for (int step = 0; step < 2000; step++)
+                for (int iteration = 0; iteration < 500; iteration++)
                 {
+                    if ((DateTime.UtcNow - started).TotalSeconds > 120)
+                    {
+                        _viewModel.AddLogMessage("🧭 Walk timeout; stopping.", LogLevel.Warning);
+                        break;
+                    }
+
                     int startX = _characterState.PositionX;
                     int startY = _characterState.PositionY;
 
@@ -528,7 +538,7 @@ namespace MuOnlineConsole.Client
                         break;
                     }
 
-                    var path = PathFinder.FindPath(terrain, startX, startY, targetX, targetY, blockedMoves);
+                    var path = PathFinder.FindPath(terrain, startX, startY, targetX, targetY, blockedMoves, blockedCells);
                     if (path == null)
                     {
                         _viewModel.AddLogMessage("🧭 No path available; stopping.", LogLevel.Warning);
@@ -540,17 +550,42 @@ namespace MuOnlineConsole.Client
                         break;
                     }
 
-                    byte direction = path[0];
-                    byte translated = TranslateDirection(direction);
-                    await _characterService.SendWalkRequestAsync((byte)startX, (byte)startY, new[] { translated });
+                    bool moved = false;
 
-                    // Normal walking pace: one tile per ~700 ms.
-                    await Task.Delay(700);
-
-                    if (_characterState.PositionX == startX && _characterState.PositionY == startY)
+                    // Try a large chunk first; on rejection narrow it down.
+                    foreach (int chunkSize in new[] { maxChunk, 4, 1 })
                     {
-                        _logger.LogWarning("🧭 Step blocked at ({X},{Y}) dir {Dir}; re-routing.", startX, startY, direction);
-                        blockedMoves.Add((startX, startY, direction));
+                        int chunk = Math.Min(chunkSize, path.Count);
+                        var directions = path.Take(chunk).Select(TranslateDirection).ToArray();
+                        await _characterService.SendWalkRequestAsync((byte)startX, (byte)startY, directions);
+
+                        // Let the server apply the steps at normal walking speed.
+                        await Task.Delay(250 + (chunk * 350));
+
+                        if (_characterState.PositionX != startX || _characterState.PositionY != startY)
+                        {
+                            moved = true;
+                            break;
+                        }
+
+                        if (chunk == 1)
+                        {
+                            var (dx, dy) = DirectionOffsets[path[0]];
+                            var destination = (X: startX + dx, Y: startY + dy);
+                            failures[destination] = failures.GetValueOrDefault(destination) + 1;
+                            _logger.LogWarning("🧭 Step blocked at ({X},{Y}) dir {Dir}; re-routing (cell failures: {Count}).",
+                                startX, startY, path[0], failures[destination]);
+
+                            if (failures[destination] >= 2)
+                            {
+                                blockedCells.Add(destination);
+                            }
+                        }
+                    }
+
+                    if (!moved)
+                    {
+                        continue;
                     }
                 }
             }
@@ -559,6 +594,11 @@ namespace MuOnlineConsole.Client
                 _isWalking = false;
             }
         }
+
+        private static readonly (int Dx, int Dy)[] DirectionOffsets =
+        {
+            (-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1),
+        };
 
         private async Task HandleWalkCommandAsync(string[] args)
         {
@@ -1040,7 +1080,7 @@ namespace MuOnlineConsole.Client
                                 string line = rawLine.Trim();
                                 if (line.Length == 0) continue;
                                 _logger.LogInformation("📥 File command: {Command}", line);
-                                await ProcessCommandAsync(line);
+                                _ = Task.Run(() => ProcessCommandAsync(line));
                             }
                         }
                     }
