@@ -454,16 +454,16 @@ namespace MuOnlineConsole.Client
                 if (terrain != null)
                 {
                     var astarPath = PathFinder.FindPath(terrain, startX, startY, targetX, targetY);
-                    if (astarPath is { Count: > 0 })
-                    {
-                        _viewModel.AddLogMessage($"🧭 A* path: {astarPath.Count} steps ({startX},{startY}) -> ({targetX},{targetY}).", LogLevel.Information);
-                        await WalkPathAsync(astarPath);
-                        return;
-                    }
-
                     if (astarPath is { Count: 0 })
                     {
                         _viewModel.AddLogMessage("🚶 Already at location.", LogLevel.Information);
+                        return;
+                    }
+
+                    if (astarPath != null)
+                    {
+                        _viewModel.AddLogMessage($"🧭 A* path: {astarPath.Count} steps ({startX},{startY}) -> ({targetX},{targetY}).", LogLevel.Information);
+                        await WalkPathAsync(targetX, targetY);
                         return;
                     }
 
@@ -504,29 +504,53 @@ namespace MuOnlineConsole.Client
             return _terrain;
         }
 
-        private async Task WalkPathAsync(List<byte> standardPath)
+        private async Task WalkPathAsync(byte targetX, byte targetY)
         {
+            var terrain = GetTerrain();
+            if (terrain == null)
+            {
+                return;
+            }
+
             _isWalking = true;
+            var blockedMoves = new HashSet<(int X, int Y, byte Direction)>();
+
             try
             {
-                const int chunkSize = 8;
-                int index = 0;
-                while (index < standardPath.Count)
+                for (int step = 0; step < 2000; step++)
                 {
-                    var chunk = standardPath.Skip(index).Take(chunkSize).Select(TranslateDirection).ToArray();
-                    byte beforeX = _characterState.PositionX;
-                    byte beforeY = _characterState.PositionY;
+                    int startX = _characterState.PositionX;
+                    int startY = _characterState.PositionY;
 
-                    await _characterService.SendWalkRequestAsync(beforeX, beforeY, chunk);
-                    index += chunk.Length;
-
-                    // Let the server apply the steps at normal walking speed before sending more.
-                    await Task.Delay(400 + (chunk.Length * 380));
-
-                    if (_characterState.PositionX == beforeX && _characterState.PositionY == beforeY)
+                    if (startX == targetX && startY == targetY)
                     {
-                        _viewModel.AddLogMessage("🧭 Path blocked by an obstacle; stopping.", LogLevel.Warning);
+                        _viewModel.AddLogMessage($"🧭 Arrived at ({targetX},{targetY}).", LogLevel.Information);
                         break;
+                    }
+
+                    var path = PathFinder.FindPath(terrain, startX, startY, targetX, targetY, blockedMoves);
+                    if (path == null)
+                    {
+                        _viewModel.AddLogMessage("🧭 No path available; stopping.", LogLevel.Warning);
+                        break;
+                    }
+
+                    if (path.Count == 0)
+                    {
+                        break;
+                    }
+
+                    byte direction = path[0];
+                    byte translated = TranslateDirection(direction);
+                    await _characterService.SendWalkRequestAsync((byte)startX, (byte)startY, new[] { translated });
+
+                    // Normal walking pace: one tile per ~700 ms.
+                    await Task.Delay(700);
+
+                    if (_characterState.PositionX == startX && _characterState.PositionY == startY)
+                    {
+                        _logger.LogWarning("🧭 Step blocked at ({X},{Y}) dir {Dir}; re-routing.", startX, startY, direction);
+                        blockedMoves.Add((startX, startY, direction));
                     }
                 }
             }
