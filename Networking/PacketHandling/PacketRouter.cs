@@ -77,7 +77,7 @@ namespace MuOnlineConsole.Networking.PacketHandling
             _characterDataHandler = new CharacterDataHandler(loggerFactory, characterState, client, targetVersion);
             _inventoryHandler = new InventoryHandler(loggerFactory, characterState, client, targetVersion);
             _scopeHandler = new ScopeHandler(loggerFactory, scopeManager, characterState, client, targetVersion);
-            _chatMessageHandler = new ChatMessageHandler(loggerFactory);
+            _chatMessageHandler = new ChatMessageHandler(loggerFactory, client);
             _connectServerHandler = new ConnectServerHandler(loggerFactory, client);
             _miscGamePacketHandler = new MiscGamePacketHandler(loggerFactory, client, characterService, targetVersion);
 

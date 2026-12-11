@@ -108,6 +108,41 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty]
         private string _inputText = string.Empty;
 
+        [ObservableProperty]
+        private string _chatInput = string.Empty;
+
+        [ObservableProperty]
+        private bool _showHelp;
+
+        public string CommandsHelp => string.Join(Environment.NewLine, new[]
+        {
+            "CONEXIÓN",
+            "  cs                      Conectar al ConnectServer",
+            "  connect <id>            Conectar al GameServer",
+            "  select <nombre>         Elegir personaje",
+            "",
+            "ESTADO",
+            "  state                   Nivel, EXP, HP, mapa y posición",
+            "  stats | inv | skills    Mostrar stats, inventario o skills",
+            "  monsters                NPCs/monstruos en rango",
+            "",
+            "MOVIMIENTO",
+            "  walkto <x> <y>          Caminar con A* esquivando muros",
+            "  walk <dir> [dir...]     Pasos manuales (0=O,2=S,4=E,6=N)",
+            "  pickup <near|id>        Levantar item",
+            "",
+            "COMBATE",
+            "  attack <id>             Ataque básico",
+            "  skill <id> <target>     Skill sobre un objetivo",
+            "  skillnear <id>          Skill al enemigo más cercano",
+            "  farm | stopfarm         Farmeo automático on/off",
+            "",
+            "SOCIAL",
+            "  say <texto>             Chat público",
+            "  whisper <pj> <texto>    Mensaje privado",
+            "  talk <id|near>          Hablar con un NPC",
+        });
+
         // Bindable properties for UI display
         public string WindowTitle => $"MU Console Client - {_characterState?.Name ?? "No Character"} ({CharacterClassDatabase.GetClassName(_characterState?.Class ?? CharacterClassNumber.DarkWizard)}) - {CurrentState}";
         public string ConnectionStatus => $"State: {CurrentState}";
@@ -969,10 +1004,35 @@ namespace MuOnlineConsole.GUI.ViewModels
         }
 
         [RelayCommand]
+        private async Task SendChat()
+        {
+            string text = ChatInput?.Trim() ?? string.Empty;
+            if (text.Length == 0 || _client == null)
+            {
+                return;
+            }
+
+            AddLogMessage($"[You]: {text}");
+            await _client.ProcessCommandAsync($"say {text}");
+            ChatInput = string.Empty;
+        }
+
+        [RelayCommand]
+        private void ToggleHelp() => ShowHelp = !ShowHelp;
+
+        [RelayCommand]
         private async Task SendInput(string? inputText)
         {
             if (!string.IsNullOrWhiteSpace(inputText))
             {
+                if (inputText.Trim().Equals("help", StringComparison.OrdinalIgnoreCase))
+                {
+                    ShowHelp = true;
+                    AddLogMessage(CommandsHelp);
+                    InputText = string.Empty;
+                    return;
+                }
+
                 AddLogMessage($"CMD> {inputText}");
                 if (_client != null)
                 {

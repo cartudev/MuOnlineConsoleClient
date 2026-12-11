@@ -1228,23 +1228,64 @@
             BorderThickness="0,1,0,0"
             Padding="12">
         <Grid ColumnDefinitions="*,Auto">
-            <TextBox Grid.Column="0" 
-                     Text="{Binding InputText}" 
-                     Watermark="Enter command..." 
-                     KeyDown="InputTextBox_KeyDown"
-                     CornerRadius="6"
-                     Height="36"
-                     VerticalContentAlignment="Center"
-                     Padding="12,0"/>
-            
-            <Button Grid.Column="1" 
-                    Content="Send"
-                    Command="{Binding SendInputCommand}" 
-                    CommandParameter="{Binding InputText}"
-                    Theme="{StaticResource GameActionButton}"
-                    Width="100"
-                    Height="36"
-                    Margin="10,0,0,0"/>
+            <StackPanel Grid.ColumnSpan="2" Spacing="6">
+                <!-- Command help -->
+                <Border IsVisible="{Binding ShowHelp}"
+                        Background="#33000000"
+                        CornerRadius="6"
+                        Padding="10">
+                    <TextBlock Text="{Binding CommandsHelp}"
+                               FontFamily="monospace"
+                               FontSize="11"
+                               Foreground="{StaticResource ThemeLightBrush}"/>
+                </Border>
+
+                <!-- Chat input -->
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBox Grid.Column="0"
+                             Text="{Binding ChatInput}"
+                             Watermark="Escribí un mensaje y Enter... (chat público)"
+                             KeyDown="ChatTextBox_KeyDown"
+                             CornerRadius="6"
+                             Height="34"
+                             VerticalContentAlignment="Center"
+                             Padding="12,0"/>
+                    <Button Grid.Column="1"
+                            Content="Say"
+                            Command="{Binding SendChatCommand}"
+                            Theme="{StaticResource GameActionButton}"
+                            Width="90"
+                            Height="34"
+                            Margin="10,0,0,0"/>
+                </Grid>
+
+                <!-- Command input -->
+                <Grid ColumnDefinitions="*,Auto,Auto">
+                    <TextBox Grid.Column="0"
+                             Text="{Binding InputText}"
+                             Watermark="Comando... (apretá ? para ver la lista)"
+                             KeyDown="InputTextBox_KeyDown"
+                             CornerRadius="6"
+                             Height="34"
+                             VerticalContentAlignment="Center"
+                             Padding="12,0"/>
+                    <Button Grid.Column="1"
+                            Content="Send"
+                            Command="{Binding SendInputCommand}"
+                            CommandParameter="{Binding InputText}"
+                            Theme="{StaticResource GameActionButton}"
+                            Width="90"
+                            Height="34"
+                            Margin="10,0,0,0"/>
+                    <Button Grid.Column="2"
+                            Content="?"
+                            Command="{Binding ToggleHelpCommand}"
+                            Theme="{StaticResource GameActionButton}"
+                            Width="36"
+                            Height="34"
+                            Margin="8,0,0,0"/>
+                </Grid>
+            </StackPanel>
         </Grid>
     </Border>
 </Grid>

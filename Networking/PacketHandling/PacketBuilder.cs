@@ -139,6 +139,22 @@ namespace MuOnlineConsole.Networking.PacketHandling
         }
 
         /// <summary>
+        /// Builds a talk-to-NPC request packet.
+        /// </summary>
+        public static int BuildTalkToNpcPacket(IBufferWriter<byte> writer, ushort npcId)
+        {
+            const int length = 5;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = 0x05;
+            span[2] = 0x30;
+            span[3] = (byte)(npcId >> 8);
+            span[4] = (byte)(npcId & 0xFF);
+            return length;
+        }
+
+        /// <summary>
         /// Builds a public chat message packet.
         /// </summary>
         public static int BuildPublicChatPacket(IBufferWriter<byte> writer, string characterName, string message)

@@ -393,6 +393,7 @@ namespace MuOnlineConsole.Client
                 case "attack": await HandleAttackCommandAsync(args); break;
                 case "say": await HandleSayCommandAsync(args); break;
                 case "whisper": await HandleWhisperCommandAsync(args); break;
+                case "talk": await HandleTalkCommandAsync(args); break;
                 case "skill": await HandleSkillCommandAsync(args); break;
                 case "skillnear": await HandleSkillNearCommandAsync(args); break;
                 case "select": // DODAJ TEN CASE
@@ -709,6 +710,25 @@ namespace MuOnlineConsole.Client
                 await _characterService.SendHitRequestAsync(targetId, 0, direction);
             }
             else { _viewModel.AddLogMessage("Usage: attack <targetId>", LogLevel.Warning); }
+        }
+
+        private async Task HandleTalkCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot talk - not in game.", LogLevel.Warning); return; }
+            if (args.Length == 1 && ushort.TryParse(args[0], out ushort npcId))
+            {
+                await _characterService.SendTalkToNpcAsync(npcId);
+            }
+            else if (args.Length == 1 && args[0].Equals("near", StringComparison.OrdinalIgnoreCase))
+            {
+                var target = FindNearestNpc(4);
+                if (target == null) { _viewModel.AddLogMessage("No NPC nearby.", LogLevel.Information); return; }
+                await _characterService.SendTalkToNpcAsync(target.Id);
+            }
+            else
+            {
+                _viewModel.AddLogMessage("Usage: talk <npcId|near>", LogLevel.Warning);
+            }
         }
 
         private async Task HandleSayCommandAsync(string[] args)
