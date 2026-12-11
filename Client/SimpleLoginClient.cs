@@ -449,6 +449,27 @@ namespace MuOnlineConsole.Client
             {
                 byte startX = _characterState.PositionX;
                 byte startY = _characterState.PositionY;
+
+                var terrain = GetTerrain();
+                if (terrain != null)
+                {
+                    var astarPath = PathFinder.FindPath(terrain, startX, startY, targetX, targetY);
+                    if (astarPath is { Count: > 0 })
+                    {
+                        _viewModel.AddLogMessage($"🧭 A* path: {astarPath.Count} steps ({startX},{startY}) -> ({targetX},{targetY}).", LogLevel.Information);
+                        await WalkPathAsync(astarPath);
+                        return;
+                    }
+
+                    if (astarPath is { Count: 0 })
+                    {
+                        _viewModel.AddLogMessage("🚶 Already at location.", LogLevel.Information);
+                        return;
+                    }
+
+                    _viewModel.AddLogMessage("🧭 No A* path found to that cell; falling back to straight line.", LogLevel.Warning);
+                }
+
                 var generatedPath = GenerateSimplePathTowards(startX, startY, targetX, targetY);
                 if (generatedPath.Length > 0)
                 {
@@ -458,6 +479,61 @@ namespace MuOnlineConsole.Client
                 else { _viewModel.AddLogMessage("🚶 Already at location or no path.", LogLevel.Information); }
             }
             else { _viewModel.AddLogMessage("Usage: walkto <X> <Y>", LogLevel.Warning); }
+        }
+
+        private TerrainMap? _terrain;
+        private int _terrainMapId = -1;
+
+        private TerrainMap? GetTerrain()
+        {
+            if (_terrainMapId == _characterState.MapId && _terrain != null)
+            {
+                return _terrain;
+            }
+
+            string mapsDirectory = Path.Combine(AppContext.BaseDirectory, "maps");
+            string terrainFile = Path.Combine(mapsDirectory, $"{_characterState.MapId}.att");
+            _terrain = TerrainMap.TryLoad(terrainFile);
+            _terrainMapId = _characterState.MapId;
+
+            if (_terrain == null)
+            {
+                _logger.LogWarning("No terrain map found at {Path}; A* navigation disabled for this map.", terrainFile);
+            }
+
+            return _terrain;
+        }
+
+        private async Task WalkPathAsync(List<byte> standardPath)
+        {
+            _isWalking = true;
+            try
+            {
+                const int chunkSize = 8;
+                int index = 0;
+                while (index < standardPath.Count)
+                {
+                    var chunk = standardPath.Skip(index).Take(chunkSize).Select(TranslateDirection).ToArray();
+                    byte beforeX = _characterState.PositionX;
+                    byte beforeY = _characterState.PositionY;
+
+                    await _characterService.SendWalkRequestAsync(beforeX, beforeY, chunk);
+                    index += chunk.Length;
+
+                    // Let the server apply the steps at normal walking speed before sending more.
+                    await Task.Delay(400 + (chunk.Length * 380));
+
+                    if (_characterState.PositionX == beforeX && _characterState.PositionY == beforeY)
+                    {
+                        _viewModel.AddLogMessage("🧭 Path blocked by an obstacle; stopping.", LogLevel.Warning);
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                _isWalking = false;
+            }
         }
 
         private async Task HandleWalkCommandAsync(string[] args)
