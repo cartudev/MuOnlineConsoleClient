@@ -622,8 +622,42 @@
                         </Grid>
                     </Border>
 
-                    <Border Background="#22000000" 
-                            CornerRadius="8" 
+                    <!-- Legend -->
+                    <Border DockPanel.Dock="Top"
+                            Background="#33000000"
+                            CornerRadius="6"
+                            Padding="8,4"
+                            Margin="0,0,0,6">
+                        <StackPanel Orientation="Horizontal" Spacing="14">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Border Width="10" Height="10" Background="#C83535" CornerRadius="2" VerticalAlignment="Center"/>
+                                <TextBlock Text="Walls" FontSize="11" Foreground="{StaticResource ThemeLightBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Ellipse Width="10" Height="10" Fill="Yellow" VerticalAlignment="Center"/>
+                                <TextBlock Text="You" FontSize="11" Foreground="{StaticResource ThemeLightBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Ellipse Width="10" Height="10" Fill="White" VerticalAlignment="Center"/>
+                                <TextBlock Text="Players" FontSize="11" Foreground="{StaticResource ThemeLightBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Ellipse Width="10" Height="10" Fill="OrangeRed" VerticalAlignment="Center"/>
+                                <TextBlock Text="Monsters" FontSize="11" Foreground="{StaticResource ThemeLightBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Ellipse Width="10" Height="10" Fill="LightGreen" VerticalAlignment="Center"/>
+                                <TextBlock Text="NPC" FontSize="11" Foreground="{StaticResource ThemeLightBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Ellipse Width="10" Height="10" Fill="Cyan" VerticalAlignment="Center"/>
+                                <TextBlock Text="Items" FontSize="11" Foreground="{StaticResource ThemeLightBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="#22000000"
+                            CornerRadius="8"
                             BoxShadow="inset 0 0 10 #10000000"
                             ClipToBounds="True">
                         <Grid>
@@ -643,6 +677,24 @@
                                         CornerRadius="4"
                                         ClipToBounds="True">
                                     <Grid>
+                                        <!-- Map Base Image -->
+                                        <Image Source="avares://MuOnlineConsole/Assets/Maps/Lorencia.webp"
+                                               Width="{Binding MapWidth}"
+                                               Height="{Binding MapHeight}"
+                                               Margin="{Binding CanvasMargin}"
+                                               Stretch="Fill"
+                                               Opacity="0.9"
+                                               IsHitTestVisible="False"/>
+
+                                        <!-- Terrain overlay: blocked cells from the .att file -->
+                                        <Image Source="{Binding TerrainOverlay}"
+                                               Width="{Binding MapWidth}"
+                                               Height="{Binding MapHeight}"
+                                               Margin="{Binding CanvasMargin}"
+                                               Stretch="Fill"
+                                               Opacity="0.35"
+                                               IsHitTestVisible="False"/>
+
                                         <!-- Map Grid Lines -->
                                         <Canvas Width="{Binding MapWidth}"
                                                 Height="{Binding MapHeight}">
@@ -683,11 +735,7 @@
                                                 <ItemsPanelTemplate>
                                                     <Canvas Width="{Binding MapWidth}"
                                                             Height="{Binding MapHeight}"
-                                                            Margin="{Binding CanvasMargin}">
-                                                        <Canvas.Background>
-                                                            <ImageBrush Source="avares://MuOnlineConsole/Assets/Maps/Lorencia.webp" Stretch="Fill" Opacity="0.9"/>
-                                                        </Canvas.Background>
-                                                    </Canvas>
+                                                            Margin="{Binding CanvasMargin}"/>
                                                 </ItemsPanelTemplate>
                                             </ItemsControl.ItemsPanel>
 
