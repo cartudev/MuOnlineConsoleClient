@@ -48,7 +48,7 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
                 _logger.LogInformation("💬 Received ChatMessage: From={Sender}, Type={Type}, Content='{Message}'", message.Sender, message.Type, message.Message);
                 string prefix = message.Type switch
                 {
-                    ChatMessage.ChatMessageType.Whisper => $"귓속말 [{message.Sender}]: ",
+                    ChatMessage.ChatMessageType.Whisper => $"[WHISPER] {message.Sender}: ",
                     ChatMessage.ChatMessageType.Normal => $"[{message.Sender}]: ",
                     _ => $"[{message.Sender} ({message.Type})]: "
                 };

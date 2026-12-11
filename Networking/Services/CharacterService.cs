@@ -108,6 +108,52 @@ namespace MuOnlineConsole.Networking.Services
         }
 
         /// <summary>
+        /// Sends a public chat message.
+        /// </summary>
+        public async Task SendPublicChatAsync(string characterName, string message)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send chat.");
+                return;
+            }
+
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildPublicChatPacket(_connectionManager.Connection.Output, characterName, message));
+                _logger.LogInformation("💬 Chat sent: {Message}", message);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending chat message.");
+            }
+        }
+
+        /// <summary>
+        /// Sends a whisper to a specific player.
+        /// </summary>
+        public async Task SendWhisperAsync(string receiverName, string message)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send whisper.");
+                return;
+            }
+
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildWhisperPacket(_connectionManager.Connection.Output, receiverName, message));
+                _logger.LogInformation("💬 Whisper to {Receiver}: {Message}", receiverName, message);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending whisper.");
+            }
+        }
+
+        /// <summary>
         /// Sends a melee attack (HitRequest) against the specified target object.
         /// </summary>
         public async Task SendHitRequestAsync(ushort targetId, byte attackAnimation, byte direction)

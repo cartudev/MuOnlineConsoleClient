@@ -139,6 +139,50 @@ namespace MuOnlineConsole.Networking.PacketHandling
         }
 
         /// <summary>
+        /// Builds a public chat message packet.
+        /// </summary>
+        public static int BuildPublicChatPacket(IBufferWriter<byte> writer, string characterName, string message)
+        {
+            byte[] nameBytes = Encoding.ASCII.GetBytes(characterName ?? string.Empty);
+            byte[] messageBytes = Encoding.ASCII.GetBytes(message ?? string.Empty);
+            int length = 3 + 10 + messageBytes.Length + 1;
+
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = (byte)length;
+            span[2] = 0x00;
+            span.Slice(3, 10).Clear();
+            nameBytes.AsSpan(0, Math.Min(10, nameBytes.Length)).CopyTo(span.Slice(3, 10));
+            messageBytes.CopyTo(span.Slice(13));
+            span[13 + messageBytes.Length] = 0x00;
+
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a whisper (private chat) message packet.
+        /// </summary>
+        public static int BuildWhisperPacket(IBufferWriter<byte> writer, string receiverName, string message)
+        {
+            byte[] nameBytes = Encoding.ASCII.GetBytes(receiverName ?? string.Empty);
+            byte[] messageBytes = Encoding.ASCII.GetBytes(message ?? string.Empty);
+            int length = 3 + 10 + messageBytes.Length + 1;
+
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = (byte)length;
+            span[2] = 0x02;
+            span.Slice(3, 10).Clear();
+            nameBytes.AsSpan(0, Math.Min(10, nameBytes.Length)).CopyTo(span.Slice(3, 10));
+            messageBytes.CopyTo(span.Slice(13));
+            span[13 + messageBytes.Length] = 0x00;
+
+            return length;
+        }
+
+        /// <summary>
         /// Builds a walk request packet with a sequence of directions.
         /// </summary>
         /// <param name="writer">The buffer writer to which the packet will be written.</param>

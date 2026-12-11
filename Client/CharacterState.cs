@@ -508,6 +508,16 @@ namespace MuOnlineConsole.Client
         }
 
         /// <summary>
+        /// Gets the display name of an item from its raw data.
+        /// </summary>
+        public string GetItemName(byte[] itemData) => ItemDatabase.GetItemName(itemData) ?? "Unknown Item";
+
+        /// <summary>
+        /// Gets the displayable details (level, options, luck, skill) of an item from its raw data.
+        /// </summary>
+        public string GetItemDetails(byte[] itemData) => ParseItemDetails(itemData);
+
+        /// <summary>
         /// Gets a formatted string representation of the character's skill list.
         /// </summary>
         public string GetSkillListDisplay()
