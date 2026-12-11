@@ -21,7 +21,7 @@ namespace MuOnlineConsole.Core.Utilities
             (-1, -1), // 7 NW
         };
 
-        public static List<byte>? FindPath(TerrainMap map, int startX, int startY, int goalX, int goalY, ISet<(int X, int Y, byte Direction)>? blockedMoves = null)
+        public static List<byte>? FindPath(TerrainMap map, int startX, int startY, int goalX, int goalY, ISet<(int X, int Y, byte Direction)>? blockedMoves = null, ISet<(int X, int Y)>? blockedCells = null)
         {
             if (map == null)
             {
@@ -63,6 +63,11 @@ namespace MuOnlineConsole.Core.Utilities
 
                     var (dx, dy) = Offsets[direction];
                     var next = (X: current.X + dx, Y: current.Y + dy);
+
+                    if (blockedCells != null && blockedCells.Contains(next))
+                    {
+                        continue;
+                    }
 
                     if (!map.IsWalkable(next.X, next.Y))
                     {
