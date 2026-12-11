@@ -11,12 +11,12 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
     public class ChatMessageHandler : IGamePacketHandler
     {
         private readonly ILogger<ChatMessageHandler> _logger;
-        // private readonly SimpleLoginClient _client; // Not strictly needed if just writing to Console
+        private readonly SimpleLoginClient _client;
 
-        public ChatMessageHandler(ILoggerFactory loggerFactory/*, SimpleLoginClient client*/)
+        public ChatMessageHandler(ILoggerFactory loggerFactory, SimpleLoginClient client)
         {
             _logger = loggerFactory.CreateLogger<ChatMessageHandler>();
-            // _client = client;
+            _client = client;
         }
 
         [PacketHandler(0x0D, PacketRouter.NoSubCode)] // ServerMessage
@@ -34,6 +34,7 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
                     _ => "[SERVER]: "
                 };
                 Console.WriteLine($"{prefix}{message.Message}");
+                _client.ViewModel.AddLogMessage($"{prefix}{message.Message}");
             }
             catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing ServerMessage (0D)."); }
             return Task.CompletedTask;
@@ -53,6 +54,7 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
                     _ => $"[{message.Sender} ({message.Type})]: "
                 };
                 Console.WriteLine($"{prefix}{message.Message}");
+                _client.ViewModel.AddLogMessage($"{prefix}{message.Message}");
             }
             catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing ChatMessage (00)."); }
             return Task.CompletedTask;

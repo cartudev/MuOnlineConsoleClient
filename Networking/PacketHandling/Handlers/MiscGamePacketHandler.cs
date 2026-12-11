@@ -25,6 +25,34 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
             _targetVersion = targetVersion; // Store it
         }
 
+        [PacketHandler(0x30, PacketRouter.NoSubCode)] // NpcWindowResponse
+        public Task HandleNpcWindowAsync(Memory<byte> packet)
+        {
+            try
+            {
+                if (packet.Length >= 4)
+                {
+                    _logger.LogInformation("🗨️ NPC window opened: {Window}", packet.Span[3]);
+                }
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing NpcWindowResponse."); }
+            return Task.CompletedTask;
+        }
+
+        [PacketHandler(0x31, PacketRouter.NoSubCode)] // StoreItemList
+        public Task HandleStoreItemListAsync(Memory<byte> packet)
+        {
+            try
+            {
+                if (packet.Length >= 6)
+                {
+                    _logger.LogInformation("🛒 Store list: window={Window}, items={Count}", packet.Span[4], packet.Span[5]);
+                }
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing StoreItemList."); }
+            return Task.CompletedTask;
+        }
+
         [PacketHandler(0x11, PacketRouter.NoSubCode)] // ObjectHit (damage)
         public Task HandleObjectHitAsync(Memory<byte> packet)
         {

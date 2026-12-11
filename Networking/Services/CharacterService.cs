@@ -108,6 +108,29 @@ namespace MuOnlineConsole.Networking.Services
         }
 
         /// <summary>
+        /// Talks to an NPC (opens its dialog).
+        /// </summary>
+        public async Task SendTalkToNpcAsync(ushort npcId)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot talk to NPC.");
+                return;
+            }
+
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildTalkToNpcPacket(_connectionManager.Connection.Output, npcId));
+                _logger.LogInformation("🗨️ TalkToNpc sent for NPC {NpcId:X4}.", npcId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending TalkToNpc.");
+            }
+        }
+
+        /// <summary>
         /// Sends a public chat message.
         /// </summary>
         public async Task SendPublicChatAsync(string characterName, string message)

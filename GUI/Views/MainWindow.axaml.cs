@@ -249,5 +249,18 @@ namespace MuOnlineConsole.GUI.Views
                 e.Handled = true; // Mark the event as handled to prevent other controls from processing it
             }
         }
+
+        private void ChatTextBox_KeyDown(object? sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                if (DataContext is MainWindowViewModel viewModel)
+                {
+                    viewModel.SendChatCommand.Execute(null);
+                }
+
+                e.Handled = true;
+            }
+        }
     }
 }
