@@ -61,6 +61,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty] private ObservableCollection<CharacterInfoViewModel> _characterList = new();
         [ObservableProperty] private ObservableCollection<string> _scopeItems = new();
         [ObservableProperty] private ObservableCollection<string> _inventoryItems = new();
+        [ObservableProperty] private ObservableCollection<InventorySlotViewModel> _inventorySlots = new();
         [ObservableProperty] private ObservableCollection<string> _skillItems = new();
         [ObservableProperty] private ObservableCollection<KeyValuePair<string, string>> _characterStatsList = new();
 
@@ -118,6 +119,20 @@ namespace MuOnlineConsole.GUI.ViewModels
 
         public string CharManaDisplay => IsInGame ? $"{_characterState.CurrentMana}/{_characterState.MaximumMana}" : "N/A";
         public double CharManaPercentage => IsInGame && _characterState.MaximumMana > 0 ? (_characterState.CurrentMana / (double)_characterState.MaximumMana) * 100 : 0;
+
+        public string InventorySummary
+        {
+            get
+            {
+                if (!IsInGame)
+                {
+                    return "N/A";
+                }
+
+                int capacity = (8 + _characterState.InventoryExpansionState) * 8;
+                return $"Zen: {_characterState.InventoryZen:N0}   |   Items: {_characterState.GetInventoryItems().Count}/{capacity}   |   Expansion: {_characterState.InventoryExpansionState}";
+            }
+        }
 
         // Calculating experience percentage
         public string CharExperienceDisplay
@@ -416,7 +431,65 @@ namespace MuOnlineConsole.GUI.ViewModels
                     }
                 }
                 InventoryItems.Add("-------------");
+
+                BuildInventoryGrid();
+                OnPropertyChanged(nameof(InventorySummary));
             });
+        }
+
+        /// <summary>
+        /// Builds the 8x8 inventory grid with one view model per slot.
+        /// </summary>
+        private void BuildInventoryGrid()
+        {
+            InventorySlots.Clear();
+
+            var items = _characterState.GetInventoryItems();
+            int rows = 8 + _characterState.InventoryExpansionState;
+            int slotCount = rows * 8;
+
+            var emptyBackground = new SolidColorBrush(Color.Parse("#14FFFFFF"));
+            var filledBackground = new SolidColorBrush(Color.Parse("#2AFFFFFF"));
+
+            for (int slot = 0; slot < slotCount; slot++)
+            {
+                var entry = new InventorySlotViewModel
+                {
+                    Slot = slot,
+                    Background = emptyBackground,
+                };
+
+                if (items.TryGetValue((byte)slot, out var data) && data != null)
+                {
+                    string name = _characterState.GetItemName(data);
+                    string details = _characterState.GetItemDetails(data);
+
+                    entry.HasItem = true;
+                    entry.Name = name;
+                    entry.LevelText = details.Trim();
+                    entry.ToolTip = $"Slot {slot}: {name} {details}";
+                    entry.Background = filledBackground;
+
+                    if (details.Contains("+Exc", StringComparison.OrdinalIgnoreCase))
+                    {
+                        entry.Foreground = Brushes.LightGreen;
+                    }
+                    else if (details.Contains("+Luck", StringComparison.OrdinalIgnoreCase))
+                    {
+                        entry.Foreground = Brushes.Gold;
+                    }
+                    else if (details.Contains("+Skill", StringComparison.OrdinalIgnoreCase))
+                    {
+                        entry.Foreground = Brushes.DeepSkyBlue;
+                    }
+                    else
+                    {
+                        entry.Foreground = Brushes.Gainsboro;
+                    }
+                }
+
+                InventorySlots.Add(entry);
+            }
         }
 
         /// <summary>

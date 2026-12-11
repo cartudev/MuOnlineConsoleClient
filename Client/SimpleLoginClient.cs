@@ -391,6 +391,8 @@ namespace MuOnlineConsole.Client
                 case "farm": StartFarm(); break;
                 case "stopfarm": StopFarm(); break;
                 case "attack": await HandleAttackCommandAsync(args); break;
+                case "say": await HandleSayCommandAsync(args); break;
+                case "whisper": await HandleWhisperCommandAsync(args); break;
                 case "skill": await HandleSkillCommandAsync(args); break;
                 case "skillnear": await HandleSkillNearCommandAsync(args); break;
                 case "select": // DODAJ TEN CASE
@@ -707,6 +709,25 @@ namespace MuOnlineConsole.Client
                 await _characterService.SendHitRequestAsync(targetId, 0, direction);
             }
             else { _viewModel.AddLogMessage("Usage: attack <targetId>", LogLevel.Warning); }
+        }
+
+        private async Task HandleSayCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot chat - not in game.", LogLevel.Warning); return; }
+            if (args.Length == 0) { _viewModel.AddLogMessage("Usage: say <message>", LogLevel.Warning); return; }
+
+            string message = string.Join(' ', args);
+            await _characterService.SendPublicChatAsync(_characterState.Name, message);
+        }
+
+        private async Task HandleWhisperCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot chat - not in game.", LogLevel.Warning); return; }
+            if (args.Length < 2) { _viewModel.AddLogMessage("Usage: whisper <player> <message>", LogLevel.Warning); return; }
+
+            string receiver = args[0];
+            string message = string.Join(' ', args.Skip(1));
+            await _characterService.SendWhisperAsync(receiver, message);
         }
 
         private async Task HandleSkillCommandAsync(string[] args)
