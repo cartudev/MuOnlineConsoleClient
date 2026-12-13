@@ -616,6 +616,32 @@ namespace MuOnlineConsole.Client
         public string GetItemDetails(byte[] itemData) => ParseItemDetails(itemData);
 
         /// <summary>
+        /// Compact detail line for the inventory cell: damage/defense, hands and item level.
+        /// </summary>
+        public string GetShortDetails(byte[] itemData)
+        {
+            if (itemData == null || itemData.Length < 3) return string.Empty;
+
+            var parts = new List<string>();
+            var catalog = ItemCatalog.Get(itemData);
+            if (catalog != null)
+            {
+                if (catalog.MaxDamage > 0) parts.Add($"{catalog.MinDamage}-{catalog.MaxDamage}");
+                else if (catalog.Defense > 0) parts.Add($"DEF {catalog.Defense}");
+
+                if (catalog.TwoHanded != 0) parts.Add("2H");
+            }
+
+            byte optionLevelByte = itemData[1];
+            int level = (optionLevelByte & LevelMask) >> LevelShift;
+            if (level > 0) parts.Add($"+{level}");
+            if ((optionLevelByte & LuckFlagBit) != 0) parts.Add("Luck");
+            if ((optionLevelByte & SkillFlagBit) != 0) parts.Add("Skill");
+
+            return string.Join(" ", parts);
+        }
+
+        /// <summary>
         /// Gets a formatted string representation of the character's skill list.
         /// </summary>
         public string GetSkillListDisplay()
@@ -738,8 +764,13 @@ namespace MuOnlineConsole.Client
             var catalog = ItemCatalog.Get(itemData);
             if (catalog != null)
             {
-                if (catalog.MaxDamage > 0) details.Append($" DMG {catalog.MinDamage}-{catalog.MaxDamage}");
+                if (catalog.MaxDamage > 0)
+                {
+                    details.Append($" DMG {catalog.MinDamage}-{catalog.MaxDamage}");
+                    details.Append(catalog.TwoHanded != 0 ? " (2H)" : " (1H)");
+                }
                 if (catalog.Defense > 0) details.Append($" DEF {catalog.Defense}");
+                if (catalog.Skill > 0) details.Append($" Skill {catalog.Skill}");
 
                 var requirements = new List<string>();
                 if (catalog.RequiredLevel > 0) requirements.Add($"Lv{catalog.RequiredLevel}");

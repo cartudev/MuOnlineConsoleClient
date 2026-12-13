@@ -438,8 +438,8 @@ namespace MuOnlineConsole.GUI.ViewModels
                 OnPropertyChanged(nameof(WindowTitle));
                 OnPropertyChanged(nameof(IsInGame));
 
-                UpdateInventoryDisplay();
-                UpdateSkillsDisplay();
+                // Note: do NOT rebuild the inventory/skills here; this runs on every HP/EXP packet
+                // and would constantly recreate the item views (closing tooltips and drags).
                 UpdateStatsDisplay();
             });
         }
@@ -579,7 +579,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                     string details = _characterState.GetItemDetails(data);
                     entry.HasItem = true;
                     entry.Name = name;
-                    entry.LevelText = details.Trim();
+                    entry.LevelText = _characterState.GetShortDetails(data);
                     entry.IconImage = GetItemIcon(data).Image;
                     entry.ToolTip = $"{EquipmentLabels[slot]} (slot {slot}): {name} {details}";
                     entry.Background = filledBackground;
@@ -629,11 +629,11 @@ namespace MuOnlineConsole.GUI.ViewModels
                     Slot = slot,
                     HasItem = true,
                     Name = name,
-                    LevelText = details.Trim(),
+                    LevelText = _characterState.GetShortDetails(data),
                     IconImage = iconImage,
                     Icon = icon,
                     IconBrush = iconBrush,
-                    ToolTip = $"Slot {slot}: {name} {details} ({w}x{h})",
+                    ToolTip = $"{name}\n{details.Trim()}\nSlot {slot}  ({w}×{h})",
                     Background = filledBackground,
                     X = col * InventoryCellSize,
                     Y = row * InventoryCellSize,

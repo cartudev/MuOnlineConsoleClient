@@ -143,15 +143,23 @@ namespace MuOnlineConsole.Core.Utilities
 
         public static (int Width, int Height) Get(byte group, short number)
         {
+            // The server's inventory grid follows the classic Season 6 footprints, so prefer the
+            // OpenMU-derived table; the web client's sizes differ for some items (e.g. bows).
+            if (KnownSizes.TryGetValue((group * 100) + number, out var size))
+            {
+                return size;
+            }
+
+            // Classic footprints for the remaining groups (wings, pets, potions, jewels, scrolls).
+            if (group >= 12)
+            {
+                return group == 12 ? (2, 2) : (1, 1);
+            }
+
             var catalogInfo = ItemCatalog.Get(group, number);
             if (catalogInfo != null)
             {
                 return (catalogInfo.Width, catalogInfo.Height);
-            }
-
-            if (KnownSizes.TryGetValue((group * 100) + number, out var size))
-            {
-                return size;
             }
 
             return group switch

@@ -1085,9 +1085,13 @@ namespace MuOnlineConsole.Client
         private void HandleInventoryCommand()
         {
             if (!IsInGame) { _viewModel.AddLogMessage("Cannot list inventory - not in game.", LogLevel.Warning); return; }
-            foreach (var line in _characterState.GetInventoryDisplay().Split('\n', StringSplitOptions.RemoveEmptyEntries))
+
+            var items = _characterState.GetInventoryItems();
+            foreach (var kv in items.OrderBy(k => k.Key))
             {
-                _logger.LogInformation("INV {Line}", line.TrimEnd());
+                var (w, h) = ItemSizes.Get(kv.Value);
+                _logger.LogInformation("INV slot={Slot} size={W}x{H} {Name} {Details}",
+                    kv.Key, w, h, _characterState.GetItemName(kv.Value), _characterState.GetItemDetails(kv.Value).Trim());
             }
         }
 
