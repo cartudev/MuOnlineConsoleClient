@@ -751,7 +751,10 @@ namespace MuOnlineConsole.Client
                         if (consecutiveFailures >= 2)
                         {
                             // The character may be inside a pocket (a building, or standing on/next to an
-                            // object whose tile the server blocks). Try every direction once to escape.
+                            // object whose tile the server blocks). Give the server a moment first: after a
+                            // burst of rejected steps it ignores walk packets for a while (speed check).
+                            await Task.Delay(1800);
+
                             bool escaped = false;
                             for (byte escapeDir = 0; escapeDir < 8 && !escaped; escapeDir++)
                             {
@@ -762,7 +765,7 @@ namespace MuOnlineConsole.Client
 
                                 await _characterService.SendWalkRequestAsync((byte)startX, (byte)startY, new[] { TranslateDirection(escapeDir) });
                                 escaped = await WaitForWalkResultAsync(startX, startY, escapeX, escapeY, 1);
-                                if (!escaped) await Task.Delay(200);
+                                if (!escaped) await Task.Delay(600);
                             }
 
                             if (escaped)

@@ -384,7 +384,9 @@ namespace MuOnlineConsole.GUI.Views
         private void ShowScopeMenu(MainWindowViewModel vm, ScopeItemViewModel row, Control anchor, Point? position = null)
         {
             vm.SelectedScopeItem = row;
+            vm.IsScopeMenuOpen = true;
             var flyout = new MenuFlyout();
+            flyout.Closed += (_, _) => vm.IsScopeMenuOpen = false;
 
             void Add(string header, string command)
             {

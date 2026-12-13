@@ -132,6 +132,10 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty] private SkillOptionViewModel? _selectedSkillOption;
         private bool _fillingSkills;
         private string _scopeSignature = string.Empty;
+        private ushort _announcedSkillId;
+
+        /// <summary>True while the scope context menu is open (pauses list rebuilds).</summary>
+        public bool IsScopeMenuOpen { get; set; }
 
         [ObservableProperty] private ObservableCollection<string> _inventoryItems = new();
         [ObservableProperty] private ObservableCollection<InventorySlotViewModel> _inventorySlots = new();
@@ -567,6 +571,13 @@ namespace MuOnlineConsole.GUI.ViewModels
         {
             Dispatcher.UIThread.InvokeAsync(() =>
             {
+                // Do not rebuild the list while a context menu is open: recreating the rows would
+                // close the flyout (monsters and players move constantly and change the list).
+                if (IsScopeMenuOpen)
+                {
+                    return;
+                }
+
                 ScopeItems.Clear();
                 ScopeList.Clear();
                 var rows = new List<ScopeItemViewModel>();
@@ -1036,6 +1047,20 @@ namespace MuOnlineConsole.GUI.ViewModels
                 finally
                 {
                     _fillingSkills = false;
+                }
+
+                // The change handler is suppressed while filling, so sync the id (and the client)
+                // explicitly: otherwise the combo shows the skill but attacks would use the basic hit.
+                ushort chosen = SelectedSkillOption?.Id ?? 0;
+                if (SelectedSkillId != chosen)
+                {
+                    SelectedSkillId = chosen;
+                }
+
+                if (chosen != 0 && chosen != _announcedSkillId)
+                {
+                    _announcedSkillId = chosen;
+                    _ = SendCommandAsync($"setskill {chosen}");
                 }
             });
         }
