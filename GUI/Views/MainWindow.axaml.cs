@@ -204,6 +204,8 @@ namespace MuOnlineConsole.GUI.Views
             if (Math.Abs(position.X - _dragStart.X) < 6 && Math.Abs(position.Y - _dragStart.Y) < 6) return;
 
             var source = _dragItem;
+            if (DataContext is MainWindowViewModel vmm) vmm.AddLogMessage($"DnD: drag slot {source.Slot} (equipped={_dragFromEquipped})");
+            Console.WriteLine($"[DND] start slot={source.Slot} equipped={_dragFromEquipped}");
             var data = new DataObject();
             data.Set("mucc/item", new ItemDragData((byte)source.Slot, _dragFromEquipped));
             _dragItem = null;
@@ -215,7 +217,9 @@ namespace MuOnlineConsole.GUI.Views
         {
             try
             {
-                await DragDrop.DoDragDrop(e, data, DragDropEffects.Move);
+                var result = await DragDrop.DoDragDrop(e, data, DragDropEffects.Move);
+                if (DataContext is MainWindowViewModel vmm2) vmm2.AddLogMessage($"DnD: finished ({result})");
+                Console.WriteLine($"[DND] finished result={result}");
             }
             catch (Exception ex)
             {
@@ -255,7 +259,8 @@ namespace MuOnlineConsole.GUI.Views
             if (sender is not Control control || control.DataContext is not InventorySlotViewModel target) return;
 
             e.Handled = true;
-            _logger?.LogInformation("DnD: drop on equip slot {Target} from inventory slot {Source}", target.Slot, drag.Slot);
+            vm.AddLogMessage($"DnD: drop on equip slot {target.Slot} from slot {drag.Slot}");
+            Console.WriteLine($"[DND] drop equip target={target.Slot} source={drag.Slot}");
             if (drag.FromEquipped) return;
             await vm.SendCommandAsync($"equip {drag.Slot} {target.Slot}");
         }
@@ -274,7 +279,8 @@ namespace MuOnlineConsole.GUI.Views
             int slot = 12 + (row * 8) + column;
 
             e.Handled = true;
-            _logger?.LogInformation("DnD: drop on inventory slot {Slot} from slot {Source} (equipped={Equipped})", slot, drag.Slot, drag.FromEquipped);
+            vm.AddLogMessage($"DnD: drop on inventory slot {slot} from slot {drag.Slot}");
+            Console.WriteLine($"[DND] drop inventory target={slot} source={drag.Slot}");
             if (drag.FromEquipped) await vm.SendCommandAsync($"unequip {drag.Slot} {slot}");
             else await vm.SendCommandAsync($"moveitem {drag.Slot} {slot}");
         }
@@ -288,7 +294,8 @@ namespace MuOnlineConsole.GUI.Views
 
             var position = e.GetPosition(control);
             var margin = vm.CanvasMargin;
-            _logger?.LogInformation("DnD: drop on map from slot {Slot}", drag.Slot);
+            vm.AddLogMessage($"DnD: drop on map from slot {drag.Slot}");
+            Console.WriteLine($"[DND] drop map source={drag.Slot}");
             vm.DropItemOnMap(drag.Slot, position.X - margin.Left, position.Y - margin.Top);
             e.Handled = true;
         }
