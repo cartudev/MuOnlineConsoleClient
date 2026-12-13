@@ -1567,6 +1567,22 @@ namespace MuOnlineConsole.GUI.ViewModels
 
         // --- Commands for UI interaction ---
 
+        /// <summary>Dynamic (continuous) map zoom used by the wheel/pinch gesture.</summary>
+        public void ZoomMapBy(double factor)
+        {
+            if (factor <= 0 || double.IsNaN(factor)) return;
+            UserZoomedMap = true;
+            MapScale = Math.Clamp(MapScale * factor, MinMapScale, MaxMapScale);
+            _logger.LogInformation("MAPZOOM dynamic x{Factor:F3} -> {Scale:F2}", factor, MapScale);
+        }
+
+        /// <summary>Dynamic (continuous) inventory zoom used by the wheel/pinch gesture.</summary>
+        public void ZoomInventoryBy(double factor)
+        {
+            if (factor <= 0 || double.IsNaN(factor)) return;
+            InventoryScale = Math.Clamp(InventoryScale * factor, 0.5, 2.0);
+        }
+
         [RelayCommand]
         private void ZoomInMap()
         {

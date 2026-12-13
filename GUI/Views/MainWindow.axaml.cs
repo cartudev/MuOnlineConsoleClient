@@ -552,13 +552,18 @@ namespace MuOnlineConsole.GUI.Views
             }
 
             e.Handled = true;
+
+            // Continuous zoom: scale by the actual wheel delta, so a touchpad pinch (small deltas)
+            // zooms smoothly instead of jumping a fixed 20% per event.
+            double factor = Math.Pow(1.0015, e.Delta.Y);
             if (overInventory)
             {
-                if (e.Delta.Y > 0) vm.ZoomInventoryInCommand.Execute(null);
-                else vm.ZoomInventoryOutCommand.Execute(null);
+                vm.ZoomInventoryBy(factor);
             }
-            else if (e.Delta.Y > 0) vm.ZoomInMapCommand.Execute(null);
-            else vm.ZoomOutMapCommand.Execute(null);
+            else
+            {
+                vm.ZoomMapBy(factor);
+            }
         }
 
         /// <summary>
@@ -595,14 +600,13 @@ namespace MuOnlineConsole.GUI.Views
 
             if (overInventory)
             {
-                vm.InventoryScale = Math.Clamp(vm.InventoryScale * ratio, 0.5, 2.0);
-                _logger?.LogDebug("Pinch: inventory scale -> {Scale:F2}", vm.InventoryScale);
+                vm.ZoomInventoryBy(ratio);
+                _logger?.LogInformation("PINCH inventory x{Ratio:F3} -> {Scale:F2}", ratio, vm.InventoryScale);
             }
             else
             {
-                vm.UserZoomedMap = true;
-                vm.MapScale = Math.Clamp(vm.MapScale * ratio, 0.5, 30.0);
-                _logger?.LogDebug("Pinch: map scale -> {Scale:F2}", vm.MapScale);
+                vm.ZoomMapBy(ratio);
+                _logger?.LogInformation("PINCH map x{Ratio:F3} -> {Scale:F2}", ratio, vm.MapScale);
             }
         }
 
