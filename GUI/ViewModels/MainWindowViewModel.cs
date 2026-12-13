@@ -196,7 +196,7 @@ namespace MuOnlineConsole.GUI.ViewModels
             "  unequip <eq> [slot]     Desequipar item",
             "  use <slot>              Usar/consumir item (poción)",
             "  buy <npcSlot> | sell <slot>   Comprar/vender en NPC (abre la tienda sola)",
-            "  selljunk                Vender todo el junk (conserva joyas/pociones/+4)",
+            "  selljunk [confirm]      Lista y vende junk (pide 'confirm'; conserva joyas/+3/Luck)",
             "  shop | npc               Abrir tienda / listar NPCs con nombre",
             "  vault                   Abrir el vault (baúl)",
             "  deposit <slot> | withdraw <slot>   Guardar / sacar del vault",
