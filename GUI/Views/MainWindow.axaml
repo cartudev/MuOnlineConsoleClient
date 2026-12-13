@@ -238,7 +238,7 @@
                     CornerRadius="8"
                     BoxShadow="inset 0 0 15 #10000000"
                     Margin="15,15,8,15">
-                <TabControl TabStripPlacement="Top">
+                <TabControl x:Name="MainTabs" TabStripPlacement="Top">
                     <!-- Improved TabControl Styling -->
                     <TabControl.Styles>
                         <Style Selector="TabControl">

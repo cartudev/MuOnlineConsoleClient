@@ -105,6 +105,8 @@ namespace MuOnlineConsole.GUI.Views
             // Drag & drop from inventory/equipment
             this.AddHandler(PointerMovedEvent, OnWindowPointerMoved, RoutingStrategies.Tunnel);
 
+            this.Closed += (_, _) => _touchpadPinch?.Dispose();
+
             // Hook Loaded event to find controls and perform post-load setup
             this.Loaded += (s, e) =>
             {
@@ -139,6 +141,14 @@ namespace MuOnlineConsole.GUI.Views
                     };
                 }
 
+                if (OperatingSystem.IsLinux())
+                {
+                    _touchpadPinch = new MuOnlineConsole.Core.Input.LinuxTouchpadPinch(
+                        ratio => Dispatcher.UIThread.Post(() => ApplyDevicePinch(ratio)),
+                        info => Console.WriteLine($"[PINCH-DEV] {info}"));
+                    _touchpadPinch.Start();
+                }
+
                 var titleBar = this.FindControl<Border>("TitleBar");
                 if (titleBar != null)
                 {
@@ -156,6 +166,31 @@ namespace MuOnlineConsole.GUI.Views
         }
 
         private double _lastPinchScale = 1.0;
+        private MuOnlineConsole.Core.Input.LinuxTouchpadPinch? _touchpadPinch;
+
+        /// <summary>
+        /// Zoom from a real two-finger pinch read directly from the touchpad device. Only applies
+        /// when this window is focused and the Inventory or Map tab is active.
+        /// </summary>
+        private void ApplyDevicePinch(double ratio)
+        {
+            if (!IsActive) return;
+            if (DataContext is not MainWindowViewModel vm) return;
+
+            var tabs = this.FindControl<TabControl>("MainTabs");
+            int index = tabs?.SelectedIndex ?? -1;
+
+            if (index == 2)
+            {
+                vm.ZoomInventoryBy(ratio);
+                Console.WriteLine($"[PINCH-DEV] inventory x{ratio:F3} -> {vm.InventoryScale:F3}");
+            }
+            else if (index == 5)
+            {
+                vm.ZoomMapBy(ratio);
+                Console.WriteLine($"[PINCH-DEV] map x{ratio:F3} -> {vm.MapScale:F3}");
+            }
+        }
 
         private static readonly IBrush DefaultSlotBorder = new SolidColorBrush(Color.Parse("#22FFFFFF"));
         private static readonly IBrush HighlightSlotBorder = new SolidColorBrush(Color.Parse("#FFD24A"));
@@ -555,7 +590,8 @@ namespace MuOnlineConsole.GUI.Views
 
             // Continuous zoom: scale by the actual wheel delta, so a touchpad pinch (small deltas)
             // zooms smoothly instead of jumping a fixed 20% per event.
-            double factor = Math.Pow(1.0015, e.Delta.Y);
+            // 1.5x per full mouse notch (120 units) => a touchpad gesture of ~15 units gives ~5%.
+            double factor = Math.Clamp(Math.Pow(1.5, e.Delta.Y / 120.0), 0.77, 1.3);
             if (overInventory)
             {
                 vm.ZoomInventoryBy(factor);
