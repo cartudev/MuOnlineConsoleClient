@@ -617,6 +617,52 @@ namespace MuOnlineConsole.Client
             return _characterState.PositionX != startX || _characterState.PositionY != startY;
         }
 
+        /// <summary>
+        /// Breadth-first search over the walkable terrain, returning the reachable cell closest to
+        /// the goal. Used when the goal itself is unreachable (e.g. inside a building whose door the
+        /// server blocks): the character walks to the closest point instead of looping forever.
+        /// </summary>
+        private (int X, int Y) FindClosestReachable(
+            TerrainMap terrain, int startX, int startY, int goalX, int goalY,
+            HashSet<(int X, int Y)> blockedCells, HashSet<(int X, int Y, byte Direction)> blockedMoves)
+        {
+            var visited = new HashSet<(int X, int Y)> { (startX, startY) };
+            var queue = new Queue<(int X, int Y)>();
+            queue.Enqueue((startX, startY));
+
+            (int X, int Y) best = (startX, startY);
+            double bestDistance = Math.Pow(startX - goalX, 2) + Math.Pow(startY - goalY, 2);
+            int guard = 0;
+
+            while (queue.Count > 0 && guard++ < 20000)
+            {
+                var current = queue.Dequeue();
+                double distance = Math.Pow(current.X - goalX, 2) + Math.Pow(current.Y - goalY, 2);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = current;
+                }
+
+                for (byte direction = 0; direction < 8; direction++)
+                {
+                    var (dx, dy) = DirectionOffsets[direction];
+                    int nx = current.X + dx;
+                    int ny = current.Y + dy;
+                    if (nx is < 0 or > 255 || ny is < 0 or > 255) continue;
+                    if (!terrain.IsWalkable(nx, ny)) continue;
+                    if (blockedCells.Contains((nx, ny))) continue;
+                    if (blockedMoves.Contains((current.X, current.Y, direction))) continue;
+                    if (dx != 0 && dy != 0 &&
+                        (!terrain.IsWalkable(current.X + dx, current.Y) || !terrain.IsWalkable(current.X, current.Y + dy))) continue;
+                    if (!visited.Add((nx, ny))) continue;
+                    queue.Enqueue((nx, ny));
+                }
+            }
+
+            return best;
+        }
+
         private async Task WalkPathAsync(byte targetX, byte targetY)
         {
             // Only one walk sequence at a time; the server rejects overlapping walk requests.
@@ -697,6 +743,18 @@ namespace MuOnlineConsole.Client
 
                     if (path == null)
                     {
+                        // The goal may be inside a building whose door the server blocks. Walk to the
+                        // closest tile we can actually reach instead of retrying forever.
+                        var closest = FindClosestReachable(terrain, startX, startY, targetX, targetY, blockedCells, blockedMoves);
+                        if (closest.X != startX || closest.Y != startY)
+                        {
+                            _viewModel.AddLogMessage($"🧭 Destino inalcanzable; voy al punto más cercano ({closest.X},{closest.Y}).", LogLevel.Debug);
+                            targetX = (byte)closest.X;
+                            targetY = (byte)closest.Y;
+                            triedStandCell = true;
+                            continue;
+                        }
+
                         _viewModel.AddLogMessage($"🧭 No path to ({targetX},{targetY}); stopping.", LogLevel.Warning);
                         break;
                     }

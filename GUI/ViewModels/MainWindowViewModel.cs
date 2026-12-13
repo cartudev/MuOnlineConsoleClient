@@ -1689,6 +1689,15 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty] private string _lastReceivedText = "-";
 
         [ObservableProperty] private bool _helperEnabled;
+        [ObservableProperty] private bool _showWalls = true;
+
+        [RelayCommand]
+        private void ToggleWalls()
+        {
+            ShowWalls = !ShowWalls;
+            AddLogMessage($"🧱 Paredes en el mapa: {(ShowWalls ? "on" : "off")}.", LogLevel.Information);
+        }
+
         [ObservableProperty] private bool _helperAttack = true;
         [ObservableProperty] private bool _helperPickup = true;
         [ObservableProperty] private bool _helperPotion = true;

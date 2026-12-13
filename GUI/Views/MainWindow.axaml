@@ -746,6 +746,9 @@
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
+                                <ToggleButton Content="Paredes" Padding="8,4"
+                                              IsChecked="{Binding ShowWalls, Mode=OneWay}"
+                                              Command="{Binding ToggleWallsCommand}"/>
                                 <ToggleButton Content="Helper" Padding="8,4"
                                               IsChecked="{Binding HelperEnabled, Mode=OneWay}"
                                               Command="{Binding ToggleHelperCommand}"/>
@@ -845,12 +848,13 @@
 
                                         <!-- Terrain overlay: blocked cells from the .att file -->
                                         <Image Source="{Binding TerrainOverlay}"
+                                               IsVisible="{Binding ShowWalls}"
                                                Width="{Binding MapWidth}"
                                                Height="{Binding MapHeight}"
                                                Margin="{Binding CanvasMargin}"
                                                Stretch="Fill"
                                                RenderOptions.BitmapInterpolationMode="None"
-                                               Opacity="0.45"
+                                               Opacity="0.55"
                                                IsHitTestVisible="False"/>
 
                                         <!-- Map Grid Lines -->
