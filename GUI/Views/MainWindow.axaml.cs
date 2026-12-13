@@ -167,6 +167,7 @@ namespace MuOnlineConsole.GUI.Views
 
         private double _lastPinchScale = 1.0;
         private MuOnlineConsole.Core.Input.LinuxTouchpadPinch? _touchpadPinch;
+        private DateTime _lastPinchAt = DateTime.MinValue;
 
         /// <summary>
         /// Zoom from a real two-finger pinch read directly from the touchpad device. Only applies
@@ -176,6 +177,11 @@ namespace MuOnlineConsole.GUI.Views
         {
             if (!IsActive) return;
             if (DataContext is not MainWindowViewModel vm) return;
+
+            // Throttle: the touchpad reports ~100 frames per second; applying every one hammers
+            // the UI (and the renderer) without a visible difference.
+            if ((DateTime.UtcNow - _lastPinchAt).TotalMilliseconds < 18) return;
+            _lastPinchAt = DateTime.UtcNow;
 
             var tabs = this.FindControl<TabControl>("MainTabs");
             int index = tabs?.SelectedIndex ?? -1;

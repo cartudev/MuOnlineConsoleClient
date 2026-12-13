@@ -78,6 +78,10 @@ namespace MuOnlineConsole
 
                 // Initialize the client within the view model
                 viewModel.InitializeClient();
+
+                // Log UI-thread exceptions instead of dying silently.
+                Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, e) =>
+                    Program.SafeLog("UI", e.Exception?.ToString());
             }
 
             base.OnFrameworkInitializationCompleted();
