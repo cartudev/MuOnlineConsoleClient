@@ -1415,6 +1415,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         {
             UserZoomedMap = true;
             MapScale = Math.Min(MapScale * ScaleStep, MaxMapScale);
+            _logger.LogInformation("MAPZOOM in -> {Scale:F2}", MapScale);
             AddLogMessage($"Map zoomed in (Scale: {MapScale:F1})", LogLevel.Debug);
         }
 
@@ -1423,6 +1424,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         {
             UserZoomedMap = true;
             MapScale = Math.Max(MapScale / ScaleStep, MinMapScale);
+            _logger.LogInformation("MAPZOOM out -> {Scale:F2}", MapScale);
             AddLogMessage($"Map zoomed out (Scale: {MapScale:F1})", LogLevel.Debug);
         }
 
@@ -1527,6 +1529,7 @@ namespace MuOnlineConsole.GUI.ViewModels
 
         public string InventoryScaleDisplay => $"{InventoryScale * 100:0}%";
         [ObservableProperty] private string _lastDamageText = "-";
+        [ObservableProperty] private string _lastReceivedText = "-";
 
         [ObservableProperty] private bool _helperEnabled;
         [ObservableProperty] private bool _helperAttack = true;
@@ -1580,16 +1583,16 @@ namespace MuOnlineConsole.GUI.ViewModels
                     ? (obj.OwnerName ?? obj.ToolTipText)
                     : objectId.ToString("X4");
 
-                if (damage > 0)
+                if (isSelf)
                 {
-                    LastDamageText = damage.ToString();
-                    CombatStatus = isSelf ? $"Recibís {damage} de {target}" : $"Golpeás {damage} a {target}";
-                    if (!isSelf) CombatHits++;
+                    LastReceivedText = damage > 0 ? damage.ToString() : "miss";
+                    CombatStatus = damage > 0 ? $"Recibís {damage}" : "Te pegan (0)";
                 }
                 else
                 {
-                    LastDamageText = "miss";
-                    CombatStatus = isSelf ? $"Te esquivan ({target})" : $"Fallas a {target}";
+                    LastDamageText = damage > 0 ? damage.ToString() : "miss";
+                    CombatStatus = damage > 0 ? $"Golpeás {damage} a {target}" : $"Fallas a {target}";
+                    if (damage > 0) CombatHits++;
                 }
 
                 CombatLog.Add($"{DateTime.Now:HH:mm:ss} {CombatStatus}");

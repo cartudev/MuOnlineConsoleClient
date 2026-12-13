@@ -1053,6 +1053,8 @@ namespace MuOnlineConsole.Client
                 _viewModel.AddLogMessage(
                     $"  [{kind}] {n.Name} — id {n.Npc.Id:X4} ({n.Npc.Id}) tipo {n.Npc.TypeNumber} en ({n.Npc.PositionX},{n.Npc.PositionY}) d={n.Distance:0.0}",
                     n.IsNpc ? LogLevel.Information : LogLevel.Debug);
+                _logger.LogInformation("NEAR [{Kind}] {Name} id={Id} type={Type} x={X} y={Y} d={D}",
+                    kind, n.Name, n.Npc.Id, n.Npc.TypeNumber, n.Npc.PositionX, n.Npc.PositionY, n.Distance);
             }
         }
 
@@ -1288,9 +1290,25 @@ namespace MuOnlineConsole.Client
 
             if (!_characterState.IsChaosMachineWindow)
             {
-                var npc = FindNearestNpc(n => n.TypeNumber is 238 or 243, 150)
-                          ?? FindNearestNpc(n => NpcDatabase.IsNpc(n.TypeNumber), 150);
-                if (npc == null) { _viewModel.AddLogMessage("⚗️ No encontré la Chaos Machine (Chaos Goblin/Eo).", LogLevel.Warning); return; }
+                var npc = FindNearestNpc(n => n.TypeNumber is 238 or 243, 30);
+                if (npc == null)
+                {
+                    // Walk to the last known position of the Chaos Goblin / Eo, if we saw it before.
+                    var known = _scopeManager.GetKnownNpcPosition(238) ?? _scopeManager.GetKnownNpcPosition(243);
+                    if (known != null)
+                    {
+                        _viewModel.AddLogMessage("⚗️ Caminando a la Chaos Machine...", LogLevel.Information);
+                        await WalkNearAsync(known.Value.X, known.Value.Y, 4.0);
+                        npc = FindNearestNpc(n => n.TypeNumber is 238 or 243, 8);
+                    }
+                }
+
+                if (npc == null)
+                {
+                    _viewModel.AddLogMessage("⚗️ No encontré la Chaos Machine (Chaos Goblin 238 / Eo 243). Acercate a ella y probá de nuevo.", LogLevel.Warning);
+                    return;
+                }
+
                 await WalkNearAsync(npc.PositionX, npc.PositionY, 3.5);
                 await TalkToNpcAsync(npc);
             }
@@ -1319,8 +1337,18 @@ namespace MuOnlineConsole.Client
 
             if (!_characterState.IsLahapWindow)
             {
-                var npc = FindNearestNpc(n => n.TypeNumber == 251, 150) // Lahap is not in Lorencia; try any NPC
-                          ?? FindNearestNpc(n => NpcDatabase.IsNpc(n.TypeNumber), 150);
+                var npc = FindNearestNpc(n => n.TypeNumber == 256, 30); // Lahap = 256
+                if (npc == null)
+                {
+                    var known = _scopeManager.GetKnownNpcPosition(256);
+                    if (known != null)
+                    {
+                        _viewModel.AddLogMessage("💎 Caminando a Lahap...", LogLevel.Information);
+                        await WalkNearAsync(known.Value.X, known.Value.Y, 4.0);
+                        npc = FindNearestNpc(n => n.TypeNumber == 256, 8);
+                    }
+                }
+
                 if (npc != null)
                 {
                     await WalkNearAsync(npc.PositionX, npc.PositionY, 3.5);
