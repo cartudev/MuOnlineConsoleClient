@@ -113,7 +113,7 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
             return Task.CompletedTask;
         }
 
-        [PacketHandler(0x22, 0x01)] // ItemAddedToInventory (Success case for pickup)
+        [PacketHandler(0x22, PacketRouter.NoSubCode)] // ItemAddedToInventory (slot is in payload byte 3, not a subcode)
         public Task HandleItemAddedToInventoryAsync(Memory<byte> packet)
         {
             byte headerType = packet.Span[0];

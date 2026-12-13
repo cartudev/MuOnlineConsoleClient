@@ -91,6 +91,17 @@ namespace MuOnlineConsole.GUI.Views
             this.AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
             // Ctrl + wheel (and touchpad pinch, which arrives as Ctrl+wheel on Linux)
             this.AddHandler(PointerWheelChangedEvent, OnWindowPointerWheel, RoutingStrategies.Tunnel, handledEventsToo: true);
+
+            // Native pinch gesture: zooms the inventory when the gesture starts over it, the map otherwise.
+            try
+            {
+                this.AddHandler(Gestures.PinchEvent, OnWindowPinch, RoutingStrategies.Tunnel, handledEventsToo: true);
+                this.AddHandler(PointerReleasedEvent, (_, _) => _lastPinchScale = 1.0, RoutingStrategies.Tunnel, handledEventsToo: true);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogDebug(ex, "Pinch gestures are not available on this platform.");
+            }
             // Drag & drop from inventory/equipment
             this.AddHandler(PointerMovedEvent, OnWindowPointerMoved, RoutingStrategies.Tunnel);
 
@@ -101,15 +112,6 @@ namespace MuOnlineConsole.GUI.Views
                 if (mapRoot != null)
                 {
                     mapRoot.PointerWheelChanged += OnMapPointerWheel;
-                    mapRoot.PointerReleased += (_, _) => _lastPinchScale = 1.0;
-                    try
-                    {
-                        mapRoot.AddHandler(Gestures.PinchEvent, OnMapPinch, RoutingStrategies.Bubble, handledEventsToo: true);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger?.LogDebug(ex, "Pinch gestures not available on this platform.");
-                    }
                 }
 
                 _logScrollViewer = this.FindControl<ScrollViewer>("LogScrollViewer");
@@ -429,9 +431,21 @@ namespace MuOnlineConsole.GUI.Views
             bool overInventory = false;
             if (inventoryHost != null)
             {
-                var point = e.GetPosition(inventoryHost);
-                overInventory = point.X >= 0 && point.Y >= 0
-                    && point.X <= inventoryHost.Bounds.Width && point.Y <= inventoryHost.Bounds.Height;
+                // Use real hit testing: a hidden inventory tab still has bounds and would otherwise
+                // capture wheel events meant for the map.
+                for (var visual = this.InputHitTest(e.GetPosition(this)) as Visual; visual != null; visual = visual.GetVisualParent())
+                {
+                    if (visual == inventoryHost)
+                    {
+                        overInventory = true;
+                        break;
+                    }
+
+                    if (visual is Window)
+                    {
+                        break;
+                    }
+                }
             }
 
             e.Handled = true;
@@ -444,16 +458,49 @@ namespace MuOnlineConsole.GUI.Views
             else vm.ZoomOutMapCommand.Execute(null);
         }
 
-        private void OnMapPinch(object? sender, PinchEventArgs e)
+        /// <summary>
+        /// Pinch gesture handler for the whole window: over the inventory it scales the inventory,
+        /// over the map it zooms the map. This is the touchpad/touchscreen zoom path; Ctrl+wheel is
+        /// handled separately as a fallback for platforms which report pinch as a wheel event.
+        /// </summary>
+        private void OnWindowPinch(object? sender, PinchEventArgs e)
         {
             if (DataContext is not MainWindowViewModel vm) return;
             if (e.Scale <= 0) return;
 
-            e.Handled = true;
             double ratio = e.Scale / _lastPinchScale;
             _lastPinchScale = e.Scale;
-            vm.UserZoomedMap = true;
-            vm.MapScale = Math.Clamp(vm.MapScale * ratio, 0.5, 30.0);
+            if (Math.Abs(ratio - 1.0) < 0.001) return;
+
+            e.Handled = true;
+
+            var inventoryHost = this.FindControl<LayoutTransformControl>("InventoryZoomHost");
+            bool overInventory = false;
+            for (var visual = e.Source as Visual; visual != null; visual = visual.GetVisualParent())
+            {
+                if (visual == inventoryHost)
+                {
+                    overInventory = true;
+                    break;
+                }
+
+                if (visual is Window)
+                {
+                    break;
+                }
+            }
+
+            if (overInventory)
+            {
+                vm.InventoryScale = Math.Clamp(vm.InventoryScale * ratio, 0.5, 2.0);
+                _logger?.LogDebug("Pinch: inventory scale -> {Scale:F2}", vm.InventoryScale);
+            }
+            else
+            {
+                vm.UserZoomedMap = true;
+                vm.MapScale = Math.Clamp(vm.MapScale * ratio, 0.5, 30.0);
+                _logger?.LogDebug("Pinch: map scale -> {Scale:F2}", vm.MapScale);
+            }
         }
 
         /// <summary>

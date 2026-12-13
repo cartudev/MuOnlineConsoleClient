@@ -47,6 +47,7 @@ namespace MuOnlineConsole.GUI.ViewModels
     public sealed class ScopeItemViewModel
     {
         public ushort Id { get; init; }
+        public ushort RawId { get; init; }
         public string Name { get; init; } = string.Empty;
         public string Kind { get; init; } = string.Empty;
         public byte X { get; init; }
@@ -552,6 +553,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                     rows.Add(new ScopeItemViewModel
                     {
                         Id = p.Id,
+                        RawId = p.RawId,
                         Name = p.Name,
                         Kind = p.Id == _characterState.Id ? "Yo" : (_characterState.IsPartyMember(p.Name) ? "Party" : "Player"),
                         X = p.PositionX,
@@ -568,6 +570,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                     rows.Add(new ScopeItemViewModel
                     {
                         Id = n.Id,
+                        RawId = n.RawId,
                         Name = NpcDatabase.GetNpcName(n.TypeNumber),
                         Kind = isNpc ? (isMerchant ? "Mercader" : "NPC") : "Monstruo",
                         X = n.PositionX,
@@ -584,6 +587,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                     rows.Add(new ScopeItemViewModel
                     {
                         Id = i.Id,
+                        RawId = i.RawId,
                         Name = i.ItemDescription,
                         Kind = "Item",
                         X = i.PositionX,
@@ -599,6 +603,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                     rows.Add(new ScopeItemViewModel
                     {
                         Id = m.Id,
+                        RawId = m.RawId,
                         Name = $"{m.Amount:N0} zen",
                         Kind = "Zen",
                         X = m.PositionX,
@@ -1637,7 +1642,7 @@ namespace MuOnlineConsole.GUI.ViewModels
             SelectedScopeItem = row;
             AddLogMessage($"🎯 {row.Kind}: {row.Name} ({row.X},{row.Y})", LogLevel.Information);
 
-            if (row.IsItem || row.IsMoney) return SendCommandAsync($"pickup {row.Id}");
+            if (row.IsItem || row.IsMoney) return SendCommandAsync($"pickup {row.RawId}");
             if (row.IsMonster) return SendCommandAsync($"engage {row.Id}");
             if (row.IsNpc) return SendCommandAsync($"talk {row.Id}");
 
