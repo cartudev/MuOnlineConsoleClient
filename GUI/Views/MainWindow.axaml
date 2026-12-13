@@ -801,6 +801,10 @@
                                 <TextBlock Text="NPC" FontSize="11" Foreground="{StaticResource ThemeLightBrush}" VerticalAlignment="Center"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Ellipse Width="10" Height="10" Fill="Gold" VerticalAlignment="Center"/>
+                                <TextBlock Text="Mercader" FontSize="11" Foreground="{StaticResource ThemeLightBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="4">
                                 <Ellipse Width="10" Height="10" Fill="Cyan" VerticalAlignment="Center"/>
                                 <TextBlock Text="Items" FontSize="11" Foreground="{StaticResource ThemeLightBrush}" VerticalAlignment="Center"/>
                             </StackPanel>
@@ -845,7 +849,8 @@
                                                Height="{Binding MapHeight}"
                                                Margin="{Binding CanvasMargin}"
                                                Stretch="Fill"
-                                               Opacity="0.35"
+                                               RenderOptions.BitmapInterpolationMode="None"
+                                               Opacity="0.45"
                                                IsHitTestVisible="False"/>
 
                                         <!-- Map Grid Lines -->
@@ -954,6 +959,9 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
+
+                                        <!-- Anchor layer for the map context menu -->
+                                        <Canvas x:Name="MapMenuAnchorLayer" IsHitTestVisible="False"/>
                                     </Grid>
                                 </Border>
                             </ScrollViewer>
@@ -1459,6 +1467,7 @@
                 <!-- Command input -->
                 <Grid ColumnDefinitions="*,Auto,Auto">
                     <TextBox Grid.Column="0"
+                             x:Name="CommandInput"
                              Text="{Binding InputText}"
                              Watermark="Comando... (apretá ? para ver la lista)"
                              KeyDown="InputTextBox_KeyDown"
@@ -1487,5 +1496,97 @@
         </Grid>
     </Border>
 </Grid>
+
+    <!-- NPC popup: shop contents / dialog options -->
+    <Border IsVisible="{Binding IsNpcDialogOpen}"
+            ZIndex="1000"
+            HorizontalAlignment="Center" VerticalAlignment="Center"
+            Width="480" MaxHeight="560"
+            Background="#F2171B22"
+            BorderBrush="{StaticResource ThemePrimaryBrush}"
+            BorderThickness="1" CornerRadius="10"
+            BoxShadow="0 12 40 #A0000000">
+        <DockPanel>
+            <Border DockPanel.Dock="Top" Padding="16,12"
+                    Background="#22000000"
+                    BorderBrush="{StaticResource ThemePrimaryBrush}"
+                    BorderThickness="0,0,0,1">
+                <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="{Binding NpcDialogTitle}" FontWeight="Bold" FontSize="16"
+                                   Foreground="{StaticResource ThemeLightBrush}"/>
+                        <TextBlock Text="{Binding NpcDialogSubtitle}" FontSize="12"
+                                   Foreground="{StaticResource ThemeAccentBrush}"/>
+                    </StackPanel>
+                    <Button Grid.Column="1" Content="✕" Padding="10,4"
+                            Command="{Binding CloseNpcDialogCommand}"
+                            Theme="{StaticResource SecondaryButton}"/>
+                </Grid>
+            </Border>
+
+            <ScrollViewer Padding="14" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="{Binding NpcDialogHint}" TextWrapping="Wrap" FontSize="12" Foreground="#BBFFFFFF"/>
+
+                    <ItemsControl ItemsSource="{Binding NpcDialogOptions}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="vm:NpcOptionViewModel">
+                                <Button Content="{Binding Label}"
+                                        Click="OnNpcOptionClick"
+                                        HorizontalAlignment="Stretch"
+                                        Margin="0,2"
+                                        Theme="{StaticResource GameActionButton}"
+                                        Padding="10,6"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <TextBlock Text="Vender (tu inventario)" FontWeight="Bold" FontSize="12"
+                               Foreground="{StaticResource ThemeAccentBrush}" Margin="0,6,0,0"/>
+                    <ItemsControl ItemsSource="{Binding NpcSellItems}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="vm:NpcStoreItemViewModel">
+                                <Border Background="#14FFFFFF" CornerRadius="6" Padding="8" Margin="0,2">
+                                    <Grid ColumnDefinitions="40,*,Auto">
+                                        <TextBlock Grid.Column="0" Text="{Binding Slot}" Foreground="#99FFFFFF"
+                                                   FontWeight="Bold" VerticalAlignment="Center"/>
+                                        <StackPanel Grid.Column="1" Spacing="0">
+                                            <TextBlock Text="{Binding Name}" Foreground="{StaticResource ThemeLightBrush}" FontSize="12"/>
+                                            <TextBlock Text="{Binding Details}" Foreground="#99FFFFFF" FontSize="10"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="2" Content="Vender" Padding="8,3"
+                                                Click="OnSellItemClick"
+                                                Theme="{StaticResource SecondaryButton}"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <TextBlock Text="Comprar (vendedor)" FontWeight="Bold" FontSize="12"
+                               Foreground="{StaticResource ThemeAccentBrush}" Margin="0,6,0,0"/>
+                    <ItemsControl ItemsSource="{Binding NpcDialogItems}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="vm:NpcStoreItemViewModel">
+                                <Border Background="#18FFFFFF" CornerRadius="6" Padding="8" Margin="0,2">
+                                    <Grid ColumnDefinitions="40,*,Auto">
+                                        <TextBlock Grid.Column="0" Text="{Binding Slot}" Foreground="{StaticResource ThemeAccentBrush}"
+                                                   FontWeight="Bold" VerticalAlignment="Center"/>
+                                        <StackPanel Grid.Column="1" Spacing="0">
+                                            <TextBlock Text="{Binding Name}" Foreground="{StaticResource ThemeLightBrush}" FontSize="12"/>
+                                            <TextBlock Text="{Binding Details}" Foreground="#99FFFFFF" FontSize="10"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="2" Content="Comprar" Padding="8,3"
+                                                Click="OnBuyStoreItemClick"
+                                                Theme="{StaticResource GameActionButton}"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </Border>
 </Panel>
 </Window>

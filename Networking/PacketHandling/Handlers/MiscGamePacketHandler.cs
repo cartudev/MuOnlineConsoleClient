@@ -34,6 +34,8 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
             {
                 _logger.LogInformation("📜 NPC dialog opened: {Data}", Convert.ToHexString(packet.Span));
                 _client.ViewModel.AddLogMessage("📜 NPC dialog opened (quest/buff).", LogLevel.Information);
+                _client.ViewModel.OpenNpcDialog(_characterState.NpcWindowName ?? "NPC", "Diálogo del NPC",
+                    "Este NPC abrió un diálogo. Elegí una opción en el juego o cerrá esta ventana.");
             }
             catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing OpenNpcDialog."); }
             return Task.CompletedTask;
@@ -51,6 +53,43 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
                     _characterState.NpcWindowType = window;
                     _logger.LogInformation("🗨️ NPC window opened: {Window} ({Data})", window, Convert.ToHexString(packet.Span));
                     _client.ViewModel.AddLogMessage($"🗨️ Ventana NPC abierta: tipo {window}.", LogLevel.Debug);
+
+                    string npcName = _characterState.NpcWindowName ?? "NPC";
+                    string kind = window switch
+                    {
+                        0 or 1 => "Tienda",
+                        2 => "Vault (baúl)",
+                        3 => "Chaos Machine",
+                        9 => "Lahap (joyas)",
+                        37 => "Market Union",
+                        _ => $"Ventana {window}",
+                    };
+                    string hint = window switch
+                    {
+                        0 or 1 => "Elegí un item para comprar o vendé el junk desde acá.",
+                        2 => "Guardá/retirá items desde el inventario (click derecho).",
+                        3 => "Poné los items en la máquina y usá 'chaos <tipo> confirm'.",
+                        9 => "Necesitás 10 joyas del mismo tipo.",
+                        37 => "Mercado entre jugadores.",
+                        _ => string.Empty,
+                    };
+                    _client.ViewModel.OpenNpcDialog(npcName, kind, hint);
+
+                    var options = new List<(string Label, string Command)>();
+                    if (window is 0 or 1)
+                    {
+                        options.Add(("Vender junk (confirmar)", "selljunk confirm"));
+                    }
+                    else if (window == 2)
+                    {
+                        options.Add(("Ver contenido del vault", "vault"));
+                    }
+                    else if (window == 9)
+                    {
+                        options.Add(("Mezclar Bless x10", "jewelmix bless 10"));
+                        options.Add(("Mezclar Soul x10", "jewelmix soul 10"));
+                    }
+                    _client.ViewModel.SetNpcOptions(options);
                 }
             }
             catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing NpcWindowResponse."); }
@@ -107,6 +146,14 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
                 if (isVault)
                 {
                     _characterState.VaultLoaded = true;
+                }
+                else
+                {
+                    var storeView = _characterState.StoreItems
+                        .OrderBy(k => k.Key)
+                        .Select(kv => (kv.Key, _characterState.GetItemName(kv.Value), _characterState.GetShortDetails(kv.Value)))
+                        .ToList();
+                    _client.ViewModel.SetNpcStoreItems(storeView);
                 }
 
                 _client.ViewModel.UpdateInventoryDisplay();

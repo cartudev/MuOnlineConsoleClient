@@ -55,6 +55,9 @@ namespace MuOnlineConsole.GUI.ViewModels
         public double Distance { get; init; }
         public bool IsMonster { get; init; }
         public bool IsNpc { get; init; }
+        public bool IsPlayer { get; init; }
+        public bool IsMerchant { get; init; }
+        public ushort TypeNumber { get; init; }
         public bool IsItem { get; init; }
         public bool IsMoney { get; init; }
         public IBrush Color { get; init; } = Brushes.White;
@@ -70,6 +73,21 @@ namespace MuOnlineConsole.GUI.ViewModels
         public string Name { get; init; } = string.Empty;
         public Bitmap? Icon { get; init; }
         public string Display => string.IsNullOrEmpty(Name) ? "-" : Name;
+    }
+
+    /// <summary>Store item shown in the NPC popup.</summary>
+    public sealed class NpcStoreItemViewModel
+    {
+        public byte Slot { get; init; }
+        public string Name { get; init; } = string.Empty;
+        public string Details { get; init; } = string.Empty;
+    }
+
+    /// <summary>Button of the NPC popup (talk options, vault actions, ...).</summary>
+    public sealed class NpcOptionViewModel
+    {
+        public string Label { get; init; } = string.Empty;
+        public string Command { get; init; } = string.Empty;
     }
 
     /// <summary>Entry of the skill selector.</summary>
@@ -100,11 +118,20 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty] private ObservableCollection<ScopeItemViewModel> _scopeList = new();
         [ObservableProperty] private ScopeItemViewModel? _selectedScopeItem;
         [ObservableProperty] private ObservableCollection<VaultItemViewModel> _vaultSlots = new();
+        [ObservableProperty] private bool _isNpcDialogOpen;
+        [ObservableProperty] private string _npcDialogTitle = string.Empty;
+        [ObservableProperty] private string _npcDialogSubtitle = string.Empty;
+        [ObservableProperty] private string _npcDialogHint = string.Empty;
+        [ObservableProperty] private ObservableCollection<NpcStoreItemViewModel> _npcDialogItems = new();
+        [ObservableProperty] private ObservableCollection<NpcStoreItemViewModel> _npcSellItems = new();
+        [ObservableProperty] private ObservableCollection<NpcOptionViewModel> _npcDialogOptions = new();
+
         [ObservableProperty] private bool _hasVaultItems;
         [ObservableProperty] private string _vaultSummary = "Vault: cerrado";
         [ObservableProperty] private ObservableCollection<SkillOptionViewModel> _skillOptions = new();
         [ObservableProperty] private SkillOptionViewModel? _selectedSkillOption;
         private bool _fillingSkills;
+        private string _scopeSignature = string.Empty;
 
         [ObservableProperty] private ObservableCollection<string> _inventoryItems = new();
         [ObservableProperty] private ObservableCollection<InventorySlotViewModel> _inventorySlots = new();
@@ -559,6 +586,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                         X = p.PositionX,
                         Y = p.PositionY,
                         Distance = Distance(p.PositionX, p.PositionY, CharX, CharY),
+                        IsPlayer = p.Id != _characterState.Id,
                         Color = p.Id == _characterState.Id ? Brushes.Yellow : (_characterState.IsPartyMember(p.Name) ? Brushes.DodgerBlue : Brushes.White),
                     });
                 }
@@ -578,6 +606,8 @@ namespace MuOnlineConsole.GUI.ViewModels
                         Distance = Distance(n.PositionX, n.PositionY, CharX, CharY),
                         IsNpc = isNpc,
                         IsMonster = !isNpc,
+                        IsMerchant = isMerchant,
+                        TypeNumber = n.TypeNumber,
                         Color = isNpc ? (isMerchant ? Brushes.Gold : Brushes.LightGreen) : Brushes.OrangeRed,
                     });
                 }
@@ -613,6 +643,16 @@ namespace MuOnlineConsole.GUI.ViewModels
                         Color = Brushes.Gold,
                     });
                 }
+
+                string signature = string.Join("|", rows.OrderBy(r => r.Id)
+                    .Select(r => $"{r.Id}:{r.X}:{r.Y}:{r.Name}:{r.Kind}"));
+                if (signature == _scopeSignature && ScopeList.Count > 0)
+                {
+                    // Nothing relevant changed: keep the list instance so an open context menu
+                    // (and the selection) is not destroyed by constant scope packets.
+                    return;
+                }
+                _scopeSignature = signature;
 
                 foreach (var row in rows.OrderBy(r => r.Distance))
                 {
@@ -657,6 +697,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                 BuildEquippedGrid();
                 BuildInventoryGrid();
                 BuildVaultGrid();
+                BuildNpcSellList();
                 OnPropertyChanged(nameof(InventorySummary));
             });
         }
@@ -855,6 +896,31 @@ namespace MuOnlineConsole.GUI.ViewModels
             OnPropertyChanged(nameof(InventoryGridHeight));
         }
 
+        /// <summary>Fills the "sell" section of the NPC popup with the player's inventory items.</summary>
+        private void BuildNpcSellList()
+        {
+            NpcSellItems.Clear();
+            foreach (var kv in _characterState.GetInventoryItems().Where(k => k.Key >= 12).OrderBy(k => k.Key))
+            {
+                if (kv.Value == null) continue;
+                NpcSellItems.Add(new NpcStoreItemViewModel
+                {
+                    Slot = kv.Key,
+                    Name = _characterState.GetItemName(kv.Value),
+                    Details = _characterState.GetShortDetails(kv.Value),
+                });
+            }
+        }
+
+        /// <summary>Returns the scope object at (or next to) the given tile, if any.</summary>
+        public ScopeItemViewModel? FindScopeItemAt(int x, int y)
+        {
+            return ScopeList
+                .Where(r => Math.Abs(r.X - x) <= 1 && Math.Abs(r.Y - y) <= 1)
+                .OrderBy(r => r.IsItem ? 0 : r.IsMonster ? 1 : r.IsNpc ? 2 : 3)
+                .FirstOrDefault();
+        }
+
         private void BuildVaultGrid()
         {
             VaultSlots.Clear();
@@ -876,6 +942,62 @@ namespace MuOnlineConsole.GUI.ViewModels
 
         [RelayCommand]
         private Task WithdrawVaultItem(byte slot) => SendCommandAsync($"withdraw {slot}");
+
+        [RelayCommand]
+        private void CloseNpcDialog()
+        {
+            IsNpcDialogOpen = false;
+            NpcDialogItems.Clear();
+            NpcDialogOptions.Clear();
+        }
+
+        /// <summary>Opens the NPC popup (shop, vault, chaos machine, dialog, ...).</summary>
+        public void OpenNpcDialog(string title, string subtitle, string hint)
+        {
+            Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                NpcDialogTitle = title;
+                NpcDialogSubtitle = subtitle;
+                NpcDialogHint = hint;
+                NpcDialogItems.Clear();
+                NpcDialogOptions.Clear();
+                BuildNpcSellList();
+                IsNpcDialogOpen = true;
+            });
+        }
+
+        /// <summary>Fills the popup with the merchant's store items.</summary>
+        public void SetNpcStoreItems(IEnumerable<(byte Slot, string Name, string Details)> items)
+        {
+            Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                NpcDialogItems.Clear();
+                foreach (var (slot, name, details) in items)
+                {
+                    NpcDialogItems.Add(new NpcStoreItemViewModel { Slot = slot, Name = name, Details = details });
+                }
+            });
+        }
+
+        public void SetNpcOptions(IEnumerable<(string Label, string Command)> options)
+        {
+            Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                NpcDialogOptions.Clear();
+                foreach (var (label, command) in options)
+                {
+                    NpcDialogOptions.Add(new NpcOptionViewModel { Label = label, Command = command });
+                }
+            });
+        }
+
+        [RelayCommand]
+        private Task RunNpcOption(NpcOptionViewModel? option)
+            => option == null ? Task.CompletedTask : SendCommandAsync(option.Command);
+
+        [RelayCommand]
+        private Task BuyStoreItem(NpcStoreItemViewModel? item)
+            => item == null ? Task.CompletedTask : SendCommandAsync($"buy {item.Slot}");
 
         /// <summary>
         /// Updates the skills display in the UI.
@@ -906,7 +1028,10 @@ namespace MuOnlineConsole.GUI.ViewModels
 
                     if (!SkillItems.Any()) SkillItems.Add("(Sin skills)");
 
-                    SelectedSkillOption = SkillOptions.FirstOrDefault(o => o.Id == previous) ?? SkillOptions[0];
+                    // Pre-select a learned skill: the point is to attack with the skill without
+                    // having to pick it every time.
+                    SelectedSkillOption = SkillOptions.FirstOrDefault(o => o.Id == previous && o.Id != 0)
+                        ?? (SkillOptions.Count > 1 ? SkillOptions[1] : SkillOptions[0]);
                 }
                 finally
                 {
@@ -1290,18 +1415,20 @@ namespace MuOnlineConsole.GUI.ViewModels
                     }
                     break;
                 case NpcScopeObject n:
-                    // In Season 6, town NPCs use type numbers from 240 upwards; monsters are below that.
-                    if (n.TypeNumber < 240)
+                    // Same palette as the Scope tab: merchants gold, NPCs green, monsters red.
+                    if (NpcDatabase.IsNpc(n.TypeNumber))
+                    {
+                        bool merchant = NpcDatabase.IsMerchant(n.TypeNumber);
+                        mapType = MapObjectType.NpcQuest;
+                        color = merchant ? Brushes.Gold : Brushes.LightGreen;
+                        size = merchant ? 6 : 5;
+                        toolTipBase = NpcDatabase.GetNpcName(n.TypeNumber) + (merchant ? " (mercader)" : string.Empty);
+                    }
+                    else
                     {
                         mapType = MapObjectType.MonsterNormal;
                         color = Brushes.OrangeRed;
                         size = 6;
-                        toolTipBase = $"Monster (type {n.TypeNumber})";
-                    }
-                    else
-                    {
-                        mapType = MapObjectType.NpcQuest;
-                        color = Brushes.LightGreen;
                         toolTipBase = NpcDatabase.GetNpcName(n.TypeNumber);
                     }
                     break;

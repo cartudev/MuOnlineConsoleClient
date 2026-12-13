@@ -357,6 +357,22 @@ namespace MuOnlineConsole.Networking.PacketHandling
         }
 
         /// <summary>
+        /// Builds a party invite request (C1 05 40 + target player id).
+        /// </summary>
+        public static int BuildPartyInviteRequestPacket(IBufferWriter<byte> writer, ushort playerId)
+        {
+            const int length = 5;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = length;
+            span[2] = 0x40;
+            span[3] = (byte)(playerId >> 8);
+            span[4] = (byte)(playerId & 0xFF);
+            return length;
+        }
+
+        /// <summary>
         /// Builds a party list request (C1 42 00).
         /// </summary>
         public static int BuildPartyListRequestPacket(IBufferWriter<byte> writer)

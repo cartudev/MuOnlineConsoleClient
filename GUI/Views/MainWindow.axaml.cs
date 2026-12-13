@@ -373,10 +373,111 @@ namespace MuOnlineConsole.GUI.Views
             {
                 if (visual is Control control && control.DataContext is ScopeItemViewModel row)
                 {
-                    Console.WriteLine($"[SCOPE] click row {row.Kind}: {row.Name} id={row.Id}");
-                    _ = vm.ActivateScopeItem(row);
+                    Console.WriteLine($"[SCOPE] menu row {row.Kind}: {row.Name} id={row.Id}");
+                    ShowScopeMenu(vm, row, control);
                     break;
                 }
+            }
+        }
+
+        /// <summary>Shows the actions available for the clicked scope/map object.</summary>
+        private void ShowScopeMenu(MainWindowViewModel vm, ScopeItemViewModel row, Control anchor, Point? position = null)
+        {
+            vm.SelectedScopeItem = row;
+            var flyout = new MenuFlyout();
+
+            void Add(string header, string command)
+            {
+                var item = new MenuItem { Header = header };
+                item.Click += (_, _) => _ = vm.SendCommandAsync(command);
+                flyout.Items.Add(item);
+            }
+
+            void AddAction(string header, Action action)
+            {
+                var item = new MenuItem { Header = header };
+                item.Click += (_, _) => action();
+                flyout.Items.Add(item);
+            }
+
+            if (row.IsMonster)
+            {
+                Add("Ataque normal", $"engage {row.Id} basic");
+                Add($"Ataque con skill: {vm.SelectedSkillName}", $"engage {row.Id} skill");
+                flyout.Items.Add(new Separator());
+            }
+            else if (row.IsItem || row.IsMoney)
+            {
+                Add("Levantar", $"pickup {row.RawId}");
+                flyout.Items.Add(new Separator());
+            }
+            else if (row.IsNpc)
+            {
+                Add("Hablar", $"talk {row.Id}");
+                if (row.IsMerchant) Add("Abrir tienda", $"talk {row.Id}");
+                if (row.TypeNumber is 240 or 241) Add("Abrir vault", "vault");
+                flyout.Items.Add(new Separator());
+            }
+            else if (row.IsPlayer)
+            {
+                Add($"Trade con {row.Name}", $"trade {row.Id}");
+                Add($"Invitar a party: {row.Name}", $"partyinvite {row.Id}");
+                AddAction($"Susurrar a {row.Name}", () => FocusWhisper(vm, row.Name));
+                Add($"Seguir a {row.Name}", $"follow {row.Name}");
+                flyout.Items.Add(new Separator());
+            }
+
+            Add("Caminar hasta acá", $"walkto {row.X} {row.Y}");
+
+            if (position != null && this.FindControl<Canvas>("MapMenuAnchorLayer") is { } layer)
+            {
+                // Anchor the flyout at the click position inside the map.
+                var dot = new Border { Width = 1, Height = 1 };
+                Canvas.SetLeft(dot, position.Value.X);
+                Canvas.SetTop(dot, position.Value.Y);
+                layer.Children.Add(dot);
+                flyout.Closed += (_, _) => layer.Children.Remove(dot);
+                flyout.ShowAt(dot);
+            }
+            else
+            {
+                flyout.ShowAt(anchor);
+            }
+        }
+
+        /// <summary>Puts the whisper command in the input box and focuses it.</summary>
+        private void FocusWhisper(MainWindowViewModel vm, string playerName)
+        {
+            vm.InputText = $"whisper {playerName} ";
+            var input = this.FindControl<TextBox>("CommandInput");
+            if (input != null)
+            {
+                input.Focus();
+                input.CaretIndex = vm.InputText.Length;
+            }
+        }
+
+        private void OnSellItemClick(object? sender, RoutedEventArgs e)
+        {
+            if (DataContext is MainWindowViewModel vm && sender is Button { DataContext: NpcStoreItemViewModel item })
+            {
+                _ = vm.SendCommandAsync($"sell {item.Slot}");
+            }
+        }
+
+        private void OnNpcOptionClick(object? sender, RoutedEventArgs e)
+        {
+            if (DataContext is MainWindowViewModel vm && sender is Button { DataContext: NpcOptionViewModel option })
+            {
+                _ = vm.SendCommandAsync(option.Command);
+            }
+        }
+
+        private void OnBuyStoreItemClick(object? sender, RoutedEventArgs e)
+        {
+            if (DataContext is MainWindowViewModel vm && sender is Button { DataContext: NpcStoreItemViewModel item })
+            {
+                _ = vm.SendCommandAsync($"buy {item.Slot}");
             }
         }
 
@@ -515,9 +616,19 @@ namespace MuOnlineConsole.GUI.Views
             var margin = vm.CanvasMargin;
             double mapX = point.X - margin.Left;
             double mapY = point.Y - margin.Top;
+            double scale = vm.MapScale;
+            if (scale <= 0.01) return;
 
-            _logger?.LogDebug("Map click at ({X:F1},{Y:F1}) -> map image ({MX:F1},{MY:F1})", point.X, point.Y, mapX, mapY);
-            vm.HandleMapClick(mapX, mapY);
+            int tileX = (int)Math.Round(mapX / scale);
+            int tileY = 255 - (int)Math.Round(mapY / scale);
+            if (tileX is < 0 or > 255 || tileY is < 0 or > 255) return;
+
+            _logger?.LogDebug("Map click at ({X:F1},{Y:F1}) -> tile ({TX},{TY})", point.X, point.Y, tileX, tileY);
+
+            var row = vm.FindScopeItemAt(tileX, tileY)
+                ?? new ScopeItemViewModel { X = (byte)tileX, Y = (byte)tileY, Kind = "Destino", Name = $"({tileX},{tileY})" };
+
+            ShowScopeMenu(vm, row, mapRoot, point);
         }
 
         /// <summary>

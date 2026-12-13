@@ -453,6 +453,14 @@ namespace MuOnlineConsole.Client
                 case "equipment": HandleEquipmentCommand(); break;
                 case "item": HandleItemInfoCommand(args); break;
                 case "party": HandlePartyCommand(); break;
+                case "partyinvite":
+                    if (args.Length == 1 && ushort.TryParse(args[0], out ushort inviteId))
+                    {
+                        await _characterService.SendPartyInviteAsync(inviteId);
+                        _viewModel.AddLogMessage($"👥 Party invite sent to {inviteId:X4}.", LogLevel.Information);
+                    }
+                    else _viewModel.AddLogMessage("Usage: partyinvite <playerId>", LogLevel.Warning);
+                    break;
                 case "partylist": await _characterService.SendPartyListRequestAsync(); break;
                 case "partyauto":
                     if (args.Length == 1 && (args[0] == "on" || args[0] == "off"))
@@ -649,6 +657,7 @@ namespace MuOnlineConsole.Client
                 }
             }
             bool triedStandCell = false;
+            int consecutiveFailures = 0;
             var started = DateTime.UtcNow;
             const int maxChunk = 1;
             const int stepPacingMs = 560; // the server rejects steps which are sent faster than the walk speed
@@ -737,6 +746,40 @@ namespace MuOnlineConsole.Client
 
                         // Give the server a moment; retrying immediately keeps the walk queue desynchronized.
                         await Task.Delay(700);
+                        consecutiveFailures++;
+
+                        if (consecutiveFailures >= 2)
+                        {
+                            // The character may be inside a pocket (a building, or standing on/next to an
+                            // object whose tile the server blocks). Try every direction once to escape.
+                            bool escaped = false;
+                            for (byte escapeDir = 0; escapeDir < 8 && !escaped; escapeDir++)
+                            {
+                                var (ex, ey) = DirectionOffsets[escapeDir];
+                                int escapeX = startX + ex;
+                                int escapeY = startY + ey;
+                                if (!terrain.IsWalkable(escapeX, escapeY)) continue;
+
+                                await _characterService.SendWalkRequestAsync((byte)startX, (byte)startY, new[] { TranslateDirection(escapeDir) });
+                                escaped = await WaitForWalkResultAsync(startX, startY, escapeX, escapeY, 1);
+                                if (!escaped) await Task.Delay(200);
+                            }
+
+                            if (escaped)
+                            {
+                                _viewModel.AddLogMessage("🧭 Unstuck: salí de un lugar trabado.", LogLevel.Debug);
+                                _logger.LogWarning("🧭 Unstuck from ({X},{Y}) after {Count} failed steps.", startX, startY, consecutiveFailures);
+                                consecutiveFailures = 0;
+                                continue;
+                            }
+
+                            _viewModel.AddLogMessage($"🧭 Trabado en ({startX},{startY}): ninguna dirección funciona.", LogLevel.Warning);
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        consecutiveFailures = 0;
                     }
                 }
             }
@@ -999,6 +1042,7 @@ namespace MuOnlineConsole.Client
         private async Task TalkToNpcAsync(NpcScopeObject npc)
         {
             string name = NpcDatabase.GetNpcName(npc.TypeNumber);
+            _characterState.NpcWindowName = name;
             _characterState.StoreOpen = false;
             _characterState.NpcWindowType = 0xFF;
             _viewModel.AddLogMessage($"🗨️ Hablando con {name} (id {npc.Id:X4})...", LogLevel.Information);
@@ -1410,12 +1454,31 @@ namespace MuOnlineConsole.Client
             if (target == null) { _viewModel.AddLogMessage($"Target {id} is not in scope.", LogLevel.Warning); return; }
 
             string name = NpcDatabase.GetNpcName(target.TypeNumber);
-            double range = SelectedSkillId > 0 ? 5.0 : 1.8;
+            string mode = args.Length >= 2 ? args[1].ToLowerInvariant() : string.Empty;
+            if (mode == "skill" && SelectedSkillId == 0)
+            {
+                _viewModel.AddLogMessage("✨ No hay skill seleccionada. Elegí una en el combo del mapa o usá 'setskill <id>'.", LogLevel.Warning);
+                return;
+            }
+
+            double range = mode == "basic" ? 1.8 : (SelectedSkillId > 0 ? 5.0 : 1.8);
             _viewModel.AddLogMessage($"🎯 Enganching {name} (id {target.Id:X4})...", LogLevel.Information);
             await WalkNearAsync(target.PositionX, target.PositionY, range);
 
             if (!IsInGame) return;
-            await AttackTargetAsync(target);
+
+            if (mode == "basic")
+            {
+                await _characterService.SendHitRequestAsync(target.Id, 0, GetDirectionToward(target.PositionX, target.PositionY));
+            }
+            else if (mode == "skill")
+            {
+                await _characterService.SendTargetedSkillAsync(SelectedSkillId, target.Id);
+            }
+            else
+            {
+                await AttackTargetAsync(target);
+            }
         }
 
         /// <summary>Attacks the target with the selected skill, or the basic hit when none is selected.</summary>

@@ -499,6 +499,10 @@ namespace MuOnlineConsole.Networking.Services
             => SendSimpleAsync($"LahapJewelMix op {operation} item {itemType} stack {stackSize}",
                 w => PacketBuilder.BuildLahapJewelMixRequest(w, operation, itemType, stackSize, sourceSlot));
 
+        /// <summary>Sends a party invite to another player.</summary>
+        public Task SendPartyInviteAsync(ushort playerId)
+            => SendSimpleAsync($"PartyInvite to {playerId:X4}", w => PacketBuilder.BuildPartyInviteRequestPacket(w, playerId));
+
         /// <summary>
         /// Sends a trade request to another player.
         /// </summary>
