@@ -597,6 +597,40 @@ namespace MuOnlineConsole.GUI.ViewModels
 
         public const double InventoryCellSize = 52;
 
+        /// <summary>Grid background brush sized to the current inventory cell size.</summary>
+        public IBrush InventoryGridBrush { get; } = BuildInventoryGridBrush(InventoryCellSize);
+
+        private static IBrush BuildInventoryGridBrush(double cell)
+        {
+            var group = new DrawingGroup();
+            group.Children.Add(new GeometryDrawing
+            {
+                Brush = Brushes.Transparent,
+                Geometry = new RectangleGeometry(new Rect(0, 0, cell, cell))
+            });
+
+            var pen = new Pen(new SolidColorBrush(Color.Parse("#22FFFFFF")), 1);
+            group.Children.Add(new GeometryDrawing
+            {
+                Pen = pen,
+                Geometry = new GeometryGroup
+                {
+                    Children =
+                    {
+                        new LineGeometry(new Point(0, 0), new Point(cell, 0)),
+                        new LineGeometry(new Point(0, 0), new Point(0, cell))
+                    }
+                }
+            });
+
+            return new DrawingBrush(group)
+            {
+                TileMode = TileMode.Tile,
+                Stretch = Stretch.None,
+                DestinationRect = new RelativeRect(0, 0, cell, cell, RelativeUnit.Absolute)
+            };
+        }
+
         public double InventoryGridWidth => 8 * InventoryCellSize;
         public double InventoryGridHeight => (8 + _characterState.InventoryExpansionState) * InventoryCellSize;
 

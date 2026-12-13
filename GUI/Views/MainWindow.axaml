@@ -437,27 +437,8 @@
                                         <TextBlock Text="Inventory" FontWeight="SemiBold" Foreground="{StaticResource ThemeLightBrush}"/>
                                         <Border Width="{Binding InventoryGridWidth}" Height="{Binding InventoryGridHeight}"
                                                 Background="#0AFFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="4">
-                                            <Canvas x:Name="InventoryCanvas" Width="{Binding InventoryGridWidth}" Height="{Binding InventoryGridHeight}">
-                                                <Canvas.Background>
-                                                    <DrawingBrush TileMode="Tile" Stretch="None" DestinationRect="0,0,62,62">
-                                                        <DrawingBrush.Drawing>
-                                                            <DrawingGroup>
-                                                                <GeometryDrawing Brush="Transparent">
-                                                                    <GeometryDrawing.Geometry><RectangleGeometry Rect="0,0,62,62"/></GeometryDrawing.Geometry>
-                                                                </GeometryDrawing>
-                                                                <GeometryDrawing Brush="Transparent">
-                                                                    <GeometryDrawing.Pen><Pen Brush="#22FFFFFF" Thickness="1"/></GeometryDrawing.Pen>
-                                                                    <GeometryDrawing.Geometry>
-                                                                        <GeometryGroup>
-                                                                            <LineGeometry StartPoint="0,0" EndPoint="62,0"/>
-                                                                            <LineGeometry StartPoint="0,0" EndPoint="0,62"/>
-                                                                        </GeometryGroup>
-                                                                    </GeometryDrawing.Geometry>
-                                                                </GeometryDrawing>
-                                                            </DrawingGroup>
-                                                        </DrawingBrush.Drawing>
-                                                    </DrawingBrush>
-                                                </Canvas.Background>
+                                            <Canvas x:Name="InventoryCanvas" Width="{Binding InventoryGridWidth}" Height="{Binding InventoryGridHeight}"
+                                                    Background="{Binding InventoryGridBrush}">
                                                 <ItemsControl ItemsSource="{Binding InventorySlots}"
                                                               Width="{Binding InventoryGridWidth}"
                                                               Height="{Binding InventoryGridHeight}">
@@ -478,11 +459,15 @@
                                                                     PointerMoved="OnItemPointerMoved"
                                                                     PointerReleased="OnItemPointerReleased"
                                                                     Opacity="{Binding ItemOpacity}"
+                                                                    ZIndex="100"
                                                                     Background="{Binding Background}"
                                                                     BorderBrush="{Binding BorderBrush}"
                                                                     BorderThickness="1"
                                                                     CornerRadius="4"
                                                                     ToolTip.Tip="{Binding ToolTip}">
+                                                                <Border.RenderTransform>
+                                                                    <TranslateTransform X="{Binding DragOffsetX}" Y="{Binding DragOffsetY}"/>
+                                                                </Border.RenderTransform>
                                                                 <Grid>
                                                                     <Image Source="{Binding IconImage}" Margin="3" Stretch="Uniform" IsHitTestVisible="False" Opacity="0.95"/>
                                                                     <Border VerticalAlignment="Bottom" Background="#B3000000" CornerRadius="0,0,4,4" IsHitTestVisible="False">

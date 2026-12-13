@@ -21,8 +21,18 @@ namespace MuOnlineConsole.GUI.ViewModels
         // Position/size in the canvas-based inventory grid (in pixels).
         [ObservableProperty] private double _x;
         [ObservableProperty] private double _y;
-        [ObservableProperty] private double _width = 62;
-        [ObservableProperty] private double _height = 62;
+        [ObservableProperty] private double _width = 52;
+        [ObservableProperty] private double _height = 52;
+        [ObservableProperty] private double _dragOffsetX;
+        [ObservableProperty] private double _dragOffsetY;
+
+        public double CanvasX => X + DragOffsetX;
+        public double CanvasY => Y + DragOffsetY;
+
+        partial void OnDragOffsetXChanged(double value) => OnPropertyChanged(nameof(CanvasX));
+        partial void OnDragOffsetYChanged(double value) => OnPropertyChanged(nameof(CanvasY));
+        partial void OnXChanged(double value) => OnPropertyChanged(nameof(CanvasX));
+        partial void OnYChanged(double value) => OnPropertyChanged(nameof(CanvasY));
 
         // Visual category badge and drag feedback.
         [ObservableProperty] private Avalonia.Media.Imaging.Bitmap? _iconImage;

@@ -1,5 +1,6 @@
 using Avalonia; // Needed for Size, AvaloniaPropertyChangedEventArgs, BindingPriority
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -134,6 +135,9 @@ namespace MuOnlineConsole.GUI.Views
 
         private double _lastPinchScale = 1.0;
 
+        private static readonly IBrush DefaultSlotBorder = new SolidColorBrush(Color.Parse("#22FFFFFF"));
+        private static readonly IBrush HighlightSlotBorder = new SolidColorBrush(Color.Parse("#FFD24A"));
+
         private InventorySlotViewModel? _dragItem;
         private bool _dragFromEquipped;
         private Point _dragStart;
@@ -210,44 +214,15 @@ namespace MuOnlineConsole.GUI.Views
         {
             if (_dragItem == null) return;
             _dragging = true;
-            _dragItem.ItemOpacity = 0.35;
-
-            _dragOverlay ??= this.FindControl<Canvas>("DragOverlay")
-                ?? this.GetVisualDescendants().OfType<Canvas>().FirstOrDefault(c => c.Name == "DragOverlay");
-            Console.WriteLine($"[DND] ghost overlay={(_dragOverlay != null)}");
-            if (_dragOverlay == null) return;
-
-            var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            if (_dragItem.IconImage != null)
-            {
-                panel.Children.Add(new Image { Source = _dragItem.IconImage, Width = 22, Height = 22 });
-            }
-            panel.Children.Add(new TextBlock
-            {
-                Text = _dragItem.Name,
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
-                Foreground = Brushes.White
-            });
-
-            _dragGhost = new Border
-            {
-                Background = new SolidColorBrush(Color.Parse("#CC1E2230")),
-                BorderBrush = new SolidColorBrush(Color.Parse("#FFD24A")),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(8, 4),
-                Child = panel,
-                Opacity = 0.92,
-                IsHitTestVisible = false
-            };
-            _dragOverlay.Children.Add(_dragGhost);
+            _dragItem.ItemOpacity = 0.75;
+            _dragItem.BorderBrush = HighlightSlotBorder;
         }
 
         private void MoveGhost(Point position)
         {
-            if (_dragGhost == null) return;
-            Canvas.SetLeft(_dragGhost, position.X + 14);
-            Canvas.SetTop(_dragGhost, position.Y + 14);
+            if (_dragItem == null) return;
+            _dragItem.DragOffsetX = position.X - _dragStart.X;
+            _dragItem.DragOffsetY = position.Y - _dragStart.Y;
         }
 
         private void FinishDrag(Point position)
@@ -261,7 +236,13 @@ namespace MuOnlineConsole.GUI.Views
                 _dragOverlay?.Children.Remove(_dragGhost);
                 _dragGhost = null;
             }
-            if (source != null) source.ItemOpacity = 1.0;
+            if (source != null)
+            {
+                source.ItemOpacity = 1.0;
+                source.DragOffsetX = 0;
+                source.DragOffsetY = 0;
+                source.BorderBrush = DefaultSlotBorder;
+            }
 
             _dragItem = null;
             _dragging = false;
