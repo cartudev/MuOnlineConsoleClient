@@ -75,8 +75,8 @@ namespace MuOnlineConsole.GUI.Views
                     _logger?.LogInformation("Recalculating MapScale: Container={W}x{H}, scaleX={sX:F2}, scaleY={sY:F2}, bestFitScale={bScale:F2}",
                         containerBounds.Width, containerBounds.Height, scaleX, scaleY, bestFitScale);
 
-                    // Update the ViewModel's MapScale only if the change is significant
-                    if (Math.Abs(vm.MapScale - bestFitScale) > 0.01)
+                    // Update the ViewModel's MapScale only if the user has not zoomed manually.
+                    if (!vm.UserZoomedMap && Math.Abs(vm.MapScale - bestFitScale) > 0.01)
                     {
                         vm.MapScale = bestFitScale; // This update triggers the VM's OnMapScaleChanged logic
                     }
@@ -89,6 +89,8 @@ namespace MuOnlineConsole.GUI.Views
 
             // Ctrl +/- zoom
             this.AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
+            // Ctrl + wheel (and touchpad pinch, which arrives as Ctrl+wheel on Linux)
+            this.AddHandler(PointerWheelChangedEvent, OnWindowPointerWheel, RoutingStrategies.Tunnel, handledEventsToo: true);
             // Drag & drop from inventory/equipment
             this.AddHandler(PointerMovedEvent, OnWindowPointerMoved, RoutingStrategies.Tunnel);
 
@@ -115,6 +117,24 @@ namespace MuOnlineConsole.GUI.Views
                 {
                     // Hook PropertyChanged on the ScrollViewer to detect manual scrolling
                     _logScrollViewer.PropertyChanged += LogScrollViewer_PropertyChanged;
+                }
+
+                var scopeList = this.FindControl<ListBox>("ScopeListBox");
+                if (scopeList != null)
+                {
+                    scopeList.AddHandler(PointerReleasedEvent, OnScopePointerReleased, RoutingStrategies.Bubble, handledEventsToo: true);
+                }
+
+                var mapViewport = this.FindControl<ScrollViewer>("MapViewport");
+                if (mapViewport != null)
+                {
+                    mapViewport.SizeChanged += (_, e) =>
+                    {
+                        if (DataContext is MainWindowViewModel vm)
+                        {
+                            vm.UpdateMapContainerSize(new Size(e.NewSize.Width, e.NewSize.Height));
+                        }
+                    };
                 }
 
                 var titleBar = this.FindControl<Border>("TitleBar");
@@ -322,12 +342,49 @@ namespace MuOnlineConsole.GUI.Views
                 use.Click += (_, _) => _ = vm.SendCommandAsync($"use {slot.Slot}");
                 flyout.Items.Add(use);
 
-                var drop = new MenuItem { Header = "Drop" };
+                var sell = new MenuItem { Header = "Vender al mercader" };
+                sell.Click += (_, _) => _ = vm.SendCommandAsync($"sell {slot.Slot}");
+                flyout.Items.Add(sell);
+
+                var stash = new MenuItem { Header = "Guardar en el vault" };
+                stash.Click += (_, _) => _ = vm.SendCommandAsync($"deposit {slot.Slot}");
+                flyout.Items.Add(stash);
+
+                var drop = new MenuItem { Header = "Tirar al piso" };
                 drop.Click += (_, _) => _ = vm.SendCommandAsync($"drop {slot.Slot}");
                 flyout.Items.Add(drop);
             }
 
             flyout.ShowAt(anchor);
+        }
+
+        /// <summary>
+        /// Clicking a row of the Scope tab performs the action for that object type
+        /// (pickup item, attack monster, talk to NPC, follow player).
+        /// </summary>
+        private void OnScopePointerReleased(object? sender, PointerReleasedEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
+            if (e.InitialPressMouseButton != MouseButton.Left) return;
+
+            for (var visual = e.Source as Visual; visual != null; visual = visual.GetVisualParent())
+            {
+                if (visual is Control control && control.DataContext is ScopeItemViewModel row)
+                {
+                    Console.WriteLine($"[SCOPE] click row {row.Kind}: {row.Name} id={row.Id}");
+                    _ = vm.ActivateScopeItem(row);
+                    break;
+                }
+            }
+        }
+
+        private void OnWithdrawVaultClick(object? sender, RoutedEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
+            if (sender is Button { Tag: byte slot })
+            {
+                _ = vm.SendCommandAsync($"withdraw {slot}");
+            }
         }
 
         private void OnWindowKeyDown(object? sender, KeyEventArgs e)
@@ -357,6 +414,36 @@ namespace MuOnlineConsole.GUI.Views
             else if (e.Delta.Y < 0) vm.ZoomOutMapCommand.Execute(null);
         }
 
+        /// <summary>
+        /// Window-level Ctrl+wheel handler: zooms the inventory when the pointer is over it and the
+        /// map otherwise. Touchpad pinch gestures are delivered as Ctrl+wheel on Linux, so this also
+        /// implements pinch-to-zoom.
+        /// </summary>
+        private void OnWindowPointerWheel(object? sender, PointerWheelEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
+            if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
+            if (e.Delta.Y == 0) return;
+
+            var inventoryHost = this.FindControl<LayoutTransformControl>("InventoryZoomHost");
+            bool overInventory = false;
+            if (inventoryHost != null)
+            {
+                var point = e.GetPosition(inventoryHost);
+                overInventory = point.X >= 0 && point.Y >= 0
+                    && point.X <= inventoryHost.Bounds.Width && point.Y <= inventoryHost.Bounds.Height;
+            }
+
+            e.Handled = true;
+            if (overInventory)
+            {
+                if (e.Delta.Y > 0) vm.ZoomInventoryInCommand.Execute(null);
+                else vm.ZoomInventoryOutCommand.Execute(null);
+            }
+            else if (e.Delta.Y > 0) vm.ZoomInMapCommand.Execute(null);
+            else vm.ZoomOutMapCommand.Execute(null);
+        }
+
         private void OnMapPinch(object? sender, PinchEventArgs e)
         {
             if (DataContext is not MainWindowViewModel vm) return;
@@ -365,6 +452,7 @@ namespace MuOnlineConsole.GUI.Views
             e.Handled = true;
             double ratio = e.Scale / _lastPinchScale;
             _lastPinchScale = e.Scale;
+            vm.UserZoomedMap = true;
             vm.MapScale = Math.Clamp(vm.MapScale * ratio, 0.5, 30.0);
         }
 

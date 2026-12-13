@@ -247,7 +247,8 @@
                         </Style>
                         <Style Selector="TabItem">
                             <Setter Property="FontWeight" Value="Medium"/>
-                            <Setter Property="Padding" Value="18,10"/>
+                            <Setter Property="FontSize" Value="12"/>
+                            <Setter Property="Padding" Value="9,8"/>
                             <Setter Property="Margin" Value="0,0,2,0"/>
                             <Setter Property="Foreground" Value="{StaticResource ThemeLightBrush}"/>
                             <Setter Property="Background" Value="Transparent"/>
@@ -342,34 +343,59 @@
                                 <TextBlock Text="Scope"/>
                             </StackPanel>
                         </TabItem.Header>
-                        <Border Background="#22000000" 
-                                CornerRadius="8" 
-                                BoxShadow="inset 0 0 10 #10000000" 
-                                Margin="5">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
-                                <ItemsControl ItemsSource="{Binding ScopeItems}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Classes="ListItemStyle"
-                                                    Background="#25FFFFFF">
-                                                <Grid ColumnDefinitions="100,*">
-                                                    <Border Grid.Column="0" 
-                                                            Width="3" 
-                                                            Height="15" 
-                                                            CornerRadius="1.5" 
-                                                            Background="{StaticResource ThemeAccentBrush}" 
-                                                            Margin="0,0,10,0"/>
-                                                    <TextBlock Grid.Column="1" 
-                                                               Text="{Binding}" 
-                                                               TextWrapping="Wrap" 
-                                                               Foreground="{StaticResource ThemeLightBrush}"/>
-                                                </Grid>
-                                            </Border>
+                        <Grid Margin="5" RowDefinitions="Auto,*">
+                            <Border Grid.Row="0"
+                                    BorderBrush="{StaticResource ThemePrimaryBrush}"
+                                    BorderThickness="0,0,0,1"
+                                    Padding="5,5,5,10"
+                                    Margin="0,0,0,10">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Button Content="Ir / Interactuar" Command="{Binding ScopeInteractCommand}" Theme="{StaticResource GameActionButton}" Padding="10,5"/>
+                                    <Button Content="Atacar" Command="{Binding ScopeAttackCommand}" Theme="{StaticResource SecondaryButton}" Padding="10,5"/>
+                                    <Button Content="Levantar" Command="{Binding ScopePickupCommand}" Theme="{StaticResource SecondaryButton}" Padding="10,5"/>
+                                    <Button Content="Hablar" Command="{Binding ScopeTalkCommand}" Theme="{StaticResource SecondaryButton}" Padding="10,5"/>
+                                    <TextBlock Text="Seleccioná un objeto del mapa o de la lista y usá una acción." VerticalAlignment="Center" FontSize="11" Foreground="#99FFFFFF"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Row="1"
+                                    Background="#22000000"
+                                    CornerRadius="8"
+                                    BoxShadow="inset 0 0 10 #10000000">
+                                <ListBox x:Name="ScopeListBox"
+                                         ItemsSource="{Binding ScopeList}"
+                                         SelectedItem="{Binding SelectedScopeItem}"
+                                         Background="Transparent"
+                                         Padding="8">
+                                    <ListBox.Styles>
+                                        <Style Selector="ListBoxItem">
+                                            <Setter Property="Padding" Value="10,6"/>
+                                            <Setter Property="Margin" Value="0,2"/>
+                                            <Setter Property="Background" Value="#18FFFFFF"/>
+                                            <Setter Property="CornerRadius" Value="6"/>
+                                        </Style>
+                                        <Style Selector="ListBoxItem:pointerover">
+                                            <Setter Property="Background" Value="#30FFFFFF"/>
+                                        </Style>
+                                        <Style Selector="ListBoxItem:selected">
+                                            <Setter Property="Background" Value="#404F6BED"/>
+                                        </Style>
+                                    </ListBox.Styles>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate DataType="vm:ScopeItemViewModel">
+                                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                                <Ellipse Grid.Column="0" Width="10" Height="10" Fill="{Binding Color}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                <StackPanel Grid.Column="1" Spacing="1">
+                                                    <TextBlock Text="{Binding Display}" Foreground="{StaticResource ThemeLightBrush}" FontWeight="Medium"/>
+                                                    <TextBlock Text="{Binding Position}" Foreground="#99FFFFFF" FontSize="11"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="2" Text="{Binding Kind}" Foreground="{StaticResource ThemeAccentBrush}" FontSize="11" VerticalAlignment="Center"/>
+                                            </Grid>
                                         </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </ScrollViewer>
-                        </Border>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Border>
+                        </Grid>
                     </TabItem>
 
                     <!-- Inventory Tab with improved styling -->
@@ -392,9 +418,12 @@
                                                Text="Items" 
                                                FontWeight="SemiBold" 
                                                Foreground="{StaticResource ThemeLightBrush}"/>
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-                                        <Button Content="Sort" Theme="{StaticResource SecondaryButton}" Padding="8,4"/>
-                                        <Button Content="Refresh" Theme="{StaticResource SecondaryButton}" Padding="8,4"/>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                                        <TextBlock Text="Zoom" VerticalAlignment="Center" Foreground="{StaticResource ThemeLightBrush}" FontSize="11"/>
+                                        <Button Content="-" Command="{Binding ZoomInventoryOutCommand}" Theme="{StaticResource SecondaryButton}" Padding="8,2"/>
+                                        <TextBlock Text="{Binding InventoryScaleDisplay}" Width="42" TextAlignment="Center" VerticalAlignment="Center" Foreground="{StaticResource ThemeAccentBrush}" FontSize="11"/>
+                                        <Button Content="+" Command="{Binding ZoomInventoryInCommand}" Theme="{StaticResource SecondaryButton}" Padding="8,2"/>
+                                        <Button Content="100%" Command="{Binding ResetInventoryZoomCommand}" Theme="{StaticResource SecondaryButton}" Padding="8,2"/>
                                     </StackPanel>
                                 </Grid>
                             </Border>
@@ -435,6 +464,10 @@
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
                                         <TextBlock Text="Inventory" FontWeight="SemiBold" Foreground="{StaticResource ThemeLightBrush}"/>
+                                        <LayoutTransformControl x:Name="InventoryZoomHost" HorizontalAlignment="Left" VerticalAlignment="Top">
+                                            <LayoutTransformControl.LayoutTransform>
+                                                <ScaleTransform ScaleX="{Binding InventoryScale}" ScaleY="{Binding InventoryScale}"/>
+                                            </LayoutTransformControl.LayoutTransform>
                                         <Border Width="{Binding InventoryGridWidth}" Height="{Binding InventoryGridHeight}"
                                                 Background="#0AFFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="4">
                                             <Canvas x:Name="InventoryCanvas" Width="{Binding InventoryGridWidth}" Height="{Binding InventoryGridHeight}"
@@ -491,6 +524,32 @@
                                                 </ItemsControl>
                                             </Canvas>
                                         </Border>
+                                        </LayoutTransformControl>
+
+                                        <TextBlock Text="{Binding VaultSummary}" FontWeight="SemiBold" Foreground="{StaticResource ThemeAccentBrush}" Margin="0,8,0,0"/>
+                                        <ItemsControl ItemsSource="{Binding VaultSlots}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel Orientation="Horizontal"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate DataType="vm:VaultItemViewModel">
+                                                    <Border Width="150" Height="46" Margin="2" CornerRadius="4" Background="#20FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1">
+                                                        <Grid ColumnDefinitions="40,*,Auto">
+                                                            <Image Grid.Column="0" Source="{Binding Icon}" Width="30" Height="30" Stretch="Uniform" Margin="4"/>
+                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="0">
+                                                                <TextBlock Text="{Binding Display}" FontSize="10" TextWrapping="Wrap" Foreground="{StaticResource ThemeLightBrush}"/>
+                                                                <TextBlock Text="{Binding Slot, StringFormat='slot {0}'}" FontSize="9" Foreground="#99FFFFFF"/>
+                                                            </StackPanel>
+                                                            <Button Grid.Column="2" Content="↑" FontSize="12" Padding="6,2" Margin="2"
+                                                                    Tag="{Binding Slot}" Click="OnWithdrawVaultClick"
+                                                                    ToolTip.Tip="Retirar del vault"/>
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
                                     </StackPanel>
                                 </ScrollViewer>
                             </Border>
@@ -669,11 +728,30 @@
                                     <TextBlock Text="Zoom Out"/>
                                 </StackPanel>
                             </Button>
+                            <Button Grid.Column="1"
+                                    Theme="{StaticResource SecondaryButton}"
+                                    Command="{Binding ResetMapZoomCommand}"
+                                    Margin="96,0,0,0"
+                                    Padding="10,5"
+                                    Content="Ajustar"/>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6"
                                         HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <TextBlock Text="Skill:" VerticalAlignment="Center" Foreground="{StaticResource ThemeLightBrush}" FontSize="11"/>
+                                <ComboBox Width="170" Height="30"
+                                          ItemsSource="{Binding SkillOptions}"
+                                          SelectedItem="{Binding SelectedSkillOption}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate DataType="vm:SkillOptionViewModel">
+                                            <TextBlock Text="{Binding Display}"/>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
                                 <ToggleButton Content="Helper" Padding="8,4"
                                               IsChecked="{Binding HelperEnabled, Mode=OneWay}"
                                               Command="{Binding ToggleHelperCommand}"/>
+                                <ToggleButton Content="Atacar" Padding="8,4"
+                                              IsChecked="{Binding HelperAttack, Mode=OneWay}"
+                                              Command="{Binding ToggleHelperAttackCommand}"/>
                                 <ToggleButton Content="Pickup" Padding="8,4"
                                               IsChecked="{Binding HelperPickup, Mode=OneWay}"
                                               Command="{Binding ToggleHelperPickupCommand}"/>
@@ -744,7 +822,7 @@
                                 </Border.Background>
                             </Border>
                             
-                            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                            <ScrollViewer x:Name="MapViewport" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
                                 <Border BorderBrush="{StaticResource ThemeAccentBrush}" 
                                         BorderThickness="2" 
                                         CornerRadius="4"
@@ -885,7 +963,7 @@
             </TabItem>
 
             <!-- Servers Tab with improved styling -->
-            <TabItem>
+            <TabItem IsVisible="{Binding ShowServersTab}">
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <PathIcon Data="M4,1H20A1,1 0 0,1 21,2V6A1,1 0 0,1 20,7H4A1,1 0 0,1 3,6V2A1,1 0 0,1 4,1M4,9H20A1,1 0 0,1 21,10V14A1,1 0 0,1 20,15H4A1,1 0 0,1 3,14V10A1,1 0 0,1 4,9M4,17H20A1,1 0 0,1 21,18V22A1,1 0 0,1 20,23H4A1,1 0 0,1 3,22V18A1,1 0 0,1 4,17M9,5H10V3H9V5M9,13H10V11H9V13M9,21H10V19H9V21M5,3V5H7V3H5M5,11V13H7V11H5M5,19V21H7V19H5Z" 
@@ -983,7 +1061,7 @@
             </TabItem>
 
             <!-- Characters Tab with improved styling -->
-            <TabItem>
+            <TabItem IsVisible="{Binding ShowCharactersTab}">
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <PathIcon Data="M12,4A4,4 0 0,1 16,8A4,4 0 0,1 12,12A4,4 0 0,1 8,8A4,4 0 0,1 12,4M12,14C16.42,14 20,15.79 20,18V20H4V18C4,15.79 7.58,14 12,14Z" 
@@ -1215,6 +1293,40 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Combat Section -->
+                    <Border Background="#15FFFFFF" 
+                            CornerRadius="6" 
+                            Padding="12" 
+                            BoxShadow="0 2 4 #10000000">
+                        <StackPanel>
+                            <TextBlock Text="Combate" 
+                                       FontWeight="Bold" 
+                                       FontSize="14"
+                                       Foreground="{StaticResource ThemePrimaryBrush}"
+                                       Margin="0,0,0,8"/>
+                            <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,2">
+                                <TextBlock Text="Skill:" Foreground="{StaticResource ThemeLightBrush}" Width="80" FontSize="12"/>
+                                <TextBlock Grid.Column="1" Text="{Binding SelectedSkillName}" Foreground="{StaticResource ThemeAccentBrush}" FontSize="12"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,2">
+                                <TextBlock Text="Último:" Foreground="{StaticResource ThemeLightBrush}" Width="80" FontSize="12"/>
+                                <TextBlock Grid.Column="1" Text="{Binding LastDamageText}" Foreground="#FFD24A" FontWeight="Bold" FontSize="12"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,2">
+                                <TextBlock Text="Golpes:" Foreground="{StaticResource ThemeLightBrush}" Width="80" FontSize="12"/>
+                                <TextBlock Grid.Column="1" Text="{Binding CombatHits}" Foreground="{StaticResource ThemeLightBrush}" FontSize="12"/>
+                            </Grid>
+                            <TextBlock Text="{Binding CombatStatus}" Foreground="{StaticResource ThemeLightBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,4"/>
+                            <ItemsControl ItemsSource="{Binding CombatLog}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" Foreground="#99FFFFFF" FontSize="10"/>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
                     <!-- Actions Section -->
                     <Border Background="#15FFFFFF" 
                             CornerRadius="6" 
@@ -1235,8 +1347,8 @@
                                     HorizontalAlignment="Stretch"
                                     Margin="0,2"/>
 
-                            <!-- Server List related buttons -->
-                            <StackPanel IsVisible="{Binding CanInteractWithServerList}" Spacing="4">
+                            <!-- Server List related buttons (only when the Servers tab is enabled) -->
+                            <StackPanel IsVisible="{Binding ShowServersTab}" Spacing="4">
                                 <Button Content="Refresh Servers" 
                                         Command="{Binding RefreshServersCommand}"
                                         Theme="{StaticResource GameActionButton}"

@@ -43,6 +43,42 @@ namespace MuOnlineConsole.GUI.ViewModels
         public string DisplayText => $"{Name} ({CharacterClassDatabase.GetClassName(Class)})";
     }
 
+    /// <summary>Row of the Scope tab: a nearby object the player can interact with.</summary>
+    public sealed class ScopeItemViewModel
+    {
+        public ushort Id { get; init; }
+        public string Name { get; init; } = string.Empty;
+        public string Kind { get; init; } = string.Empty;
+        public byte X { get; init; }
+        public byte Y { get; init; }
+        public double Distance { get; init; }
+        public bool IsMonster { get; init; }
+        public bool IsNpc { get; init; }
+        public bool IsItem { get; init; }
+        public bool IsMoney { get; init; }
+        public IBrush Color { get; init; } = Brushes.White;
+
+        public string Display => $"{Kind}: {Name}";
+        public string Position => $"({X},{Y})  d={Distance:0.0}  id {Id}";
+    }
+
+    /// <summary>Item stored in the vault (warehouse).</summary>
+    public sealed class VaultItemViewModel
+    {
+        public byte Slot { get; init; }
+        public string Name { get; init; } = string.Empty;
+        public Bitmap? Icon { get; init; }
+        public string Display => string.IsNullOrEmpty(Name) ? "-" : Name;
+    }
+
+    /// <summary>Entry of the skill selector.</summary>
+    public sealed class SkillOptionViewModel
+    {
+        public ushort Id { get; init; }
+        public string Name { get; init; } = string.Empty;
+        public string Display => Id == 0 ? "Ataque básico" : $"{Name} ({Id})";
+    }
+
     /// <summary>
     /// The main view model for the application window.
     /// </summary>
@@ -60,6 +96,15 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty] private ObservableCollection<ServerInfoViewModel> _serverList = new();
         [ObservableProperty] private ObservableCollection<CharacterInfoViewModel> _characterList = new();
         [ObservableProperty] private ObservableCollection<string> _scopeItems = new();
+        [ObservableProperty] private ObservableCollection<ScopeItemViewModel> _scopeList = new();
+        [ObservableProperty] private ScopeItemViewModel? _selectedScopeItem;
+        [ObservableProperty] private ObservableCollection<VaultItemViewModel> _vaultSlots = new();
+        [ObservableProperty] private bool _hasVaultItems;
+        [ObservableProperty] private string _vaultSummary = "Vault: cerrado";
+        [ObservableProperty] private ObservableCollection<SkillOptionViewModel> _skillOptions = new();
+        [ObservableProperty] private SkillOptionViewModel? _selectedSkillOption;
+        private bool _fillingSkills;
+
         [ObservableProperty] private ObservableCollection<string> _inventoryItems = new();
         [ObservableProperty] private ObservableCollection<InventorySlotViewModel> _inventorySlots = new();
         [ObservableProperty] private ObservableCollection<InventorySlotViewModel> _equippedSlots = new();
@@ -139,6 +184,9 @@ namespace MuOnlineConsole.GUI.ViewModels
             "  attack <id>             Ataque básico",
             "  skill <id> <target>     Skill sobre un objetivo",
             "  skillnear <id>          Skill al enemigo más cercano",
+            "  setskill <id|0>         Elegir skill para clicks/farm (0 = básico)",
+            "  engage <id>             Ir al objetivo y atacarlo con la skill elegida",
+            "  engagenear              Atacar al monstruo más cercano",
             "  farm | stopfarm         Helper automático on/off",
             "",
             "INVENTARIO / EQUIPO",
@@ -147,7 +195,13 @@ namespace MuOnlineConsole.GUI.ViewModels
             "  equip <slot> [eq]       Equipar item (slot de inventario)",
             "  unequip <eq> [slot]     Desequipar item",
             "  use <slot>              Usar/consumir item (poción)",
-            "  buy <npcSlot> | sell <slot>   Comprar/vender en NPC",
+            "  buy <npcSlot> | sell <slot>   Comprar/vender en NPC (abre la tienda sola)",
+            "  selljunk                Vender todo el junk (conserva joyas/pociones/+4)",
+            "  shop | npc               Abrir tienda / listar NPCs con nombre",
+            "  vault                   Abrir el vault (baúl)",
+            "  deposit <slot> | withdraw <slot>   Guardar / sacar del vault",
+            "  chaos [tipo confirm]    Chaos Machine (crear items)",
+            "  jewelmix <joya> <10|20|30> | jewelmix unmix <slot>",
             "",
             "TRADE",
             "  trade <playerId>        Pedir trade",
@@ -224,6 +278,13 @@ namespace MuOnlineConsole.GUI.ViewModels
         public bool CanSelectCharacter => CurrentState == ClientConnectionState.ConnectedToGameServer && CharacterList.Any();
         public bool CanInteractWithServerList => CurrentState == ClientConnectionState.ConnectedToConnectServer || CurrentState == ClientConnectionState.ReceivedServerList;
 
+        /// <summary>Servers tab is only shown when explicitly enabled in the configuration.</summary>
+        public bool ShowServersTab => _settings.ShowServerTab
+            && (CurrentState == ClientConnectionState.ConnectedToConnectServer || CurrentState == ClientConnectionState.ReceivedServerList);
+
+        /// <summary>The character list is only useful right before entering the game.</summary>
+        public bool ShowCharactersTab => CurrentState == ClientConnectionState.ConnectedToGameServer;
+
         [ObservableProperty]
         private bool _isAutoScrollEnabled = true;
 
@@ -283,6 +344,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                 _settings = settings ?? throw new ArgumentNullException(nameof(settings));
                 _characterState = new CharacterState(_loggerFactory);
                 _scopeManager = new ScopeManager(_loggerFactory, _characterState);
+                _inventoryScale = Math.Clamp(_settings.InventoryScale <= 0 ? 1.0 : _settings.InventoryScale, 0.5, 2.0);
             }
         }
 
@@ -313,6 +375,24 @@ namespace MuOnlineConsole.GUI.ViewModels
                 OnPropertyChanged(nameof(ConnectionStatus));
                 OnPropertyChanged(nameof(CharacterInfo));
                 OnPropertyChanged(nameof(IsInGame));
+                OnPropertyChanged(nameof(CanConnectServer));
+                OnPropertyChanged(nameof(CanRefreshServers));
+                OnPropertyChanged(nameof(CanConnectGameServer));
+                OnPropertyChanged(nameof(CanSelectCharacter));
+                OnPropertyChanged(nameof(CanInteractWithServerList));
+                OnPropertyChanged(nameof(ShowServersTab));
+                OnPropertyChanged(nameof(ShowCharactersTab));
+
+                // Automatic step-by-step flow: when the server tab is hidden, pick the first
+                // game server as soon as the connect server returns the list.
+                if (newState == ClientConnectionState.ReceivedServerList
+                    && !_settings.ShowServerTab
+                    && _settings.AutoConnectGameServer
+                    && ServerList.Count > 0)
+                {
+                    SelectedServer = ServerList[0];
+                    _ = ConnectGameServer();
+                }
 
                 ConnectServerCommand.NotifyCanExecuteChanged();
                 RefreshServersCommand.NotifyCanExecuteChanged();
@@ -394,6 +474,14 @@ namespace MuOnlineConsole.GUI.ViewModels
                    ServerList.Add(new ServerInfoViewModel { ServerId = server.ServerId, LoadPercentage = server.LoadPercentage });
                }
                SelectedServer = null;
+
+               // Step-by-step flow: when the Servers tab is hidden, pick the first server automatically.
+               if (!_settings.ShowServerTab && _settings.AutoConnectGameServer
+                   && CurrentState == ClientConnectionState.ReceivedServerList && ServerList.Count > 0)
+               {
+                   SelectedServer = ServerList[0];
+                   _ = ConnectGameServer();
+               }
            });
         }
 
@@ -450,15 +538,89 @@ namespace MuOnlineConsole.GUI.ViewModels
         public void UpdateScopeDisplay()
         {
             Dispatcher.UIThread.InvokeAsync(() =>
-           {
-               ScopeItems.Clear();
-               foreach (var item in _scopeManager.GetScopeItems(ScopeObjectType.Player)) ScopeItems.Add(item.ToString());
-               foreach (var item in _scopeManager.GetScopeItems(ScopeObjectType.Npc)) ScopeItems.Add(item.ToString());
-               foreach (var item in _scopeManager.GetScopeItems(ScopeObjectType.Monster)) ScopeItems.Add(item.ToString());
-               foreach (var item in _scopeManager.GetScopeItems(ScopeObjectType.Item)) ScopeItems.Add(item.ToString());
-               foreach (var item in _scopeManager.GetScopeItems(ScopeObjectType.Money)) ScopeItems.Add(item.ToString());
-           });
+            {
+                ScopeItems.Clear();
+                ScopeList.Clear();
+                var rows = new List<ScopeItemViewModel>();
+                ushort selectedId = SelectedScopeItem?.Id ?? 0;
+
+                int CharX = _characterState.PositionX;
+                int CharY = _characterState.PositionY;
+
+                foreach (var p in _scopeManager.GetScopeItems(ScopeObjectType.Player).OfType<PlayerScopeObject>())
+                {
+                    rows.Add(new ScopeItemViewModel
+                    {
+                        Id = p.Id,
+                        Name = p.Name,
+                        Kind = p.Id == _characterState.Id ? "Yo" : (_characterState.IsPartyMember(p.Name) ? "Party" : "Player"),
+                        X = p.PositionX,
+                        Y = p.PositionY,
+                        Distance = Distance(p.PositionX, p.PositionY, CharX, CharY),
+                        Color = p.Id == _characterState.Id ? Brushes.Yellow : (_characterState.IsPartyMember(p.Name) ? Brushes.DodgerBlue : Brushes.White),
+                    });
+                }
+
+                foreach (var n in _scopeManager.GetScopeItems(ScopeObjectType.Npc).OfType<NpcScopeObject>())
+                {
+                    bool isNpc = NpcDatabase.IsNpc(n.TypeNumber);
+                    bool isMerchant = NpcDatabase.IsMerchant(n.TypeNumber);
+                    rows.Add(new ScopeItemViewModel
+                    {
+                        Id = n.Id,
+                        Name = NpcDatabase.GetNpcName(n.TypeNumber),
+                        Kind = isNpc ? (isMerchant ? "Mercader" : "NPC") : "Monstruo",
+                        X = n.PositionX,
+                        Y = n.PositionY,
+                        Distance = Distance(n.PositionX, n.PositionY, CharX, CharY),
+                        IsNpc = isNpc,
+                        IsMonster = !isNpc,
+                        Color = isNpc ? (isMerchant ? Brushes.Gold : Brushes.LightGreen) : Brushes.OrangeRed,
+                    });
+                }
+
+                foreach (var i in _scopeManager.GetScopeItems(ScopeObjectType.Item).OfType<ItemScopeObject>())
+                {
+                    rows.Add(new ScopeItemViewModel
+                    {
+                        Id = i.Id,
+                        Name = i.ItemDescription,
+                        Kind = "Item",
+                        X = i.PositionX,
+                        Y = i.PositionY,
+                        Distance = Distance(i.PositionX, i.PositionY, CharX, CharY),
+                        IsItem = true,
+                        Color = Brushes.Cyan,
+                    });
+                }
+
+                foreach (var m in _scopeManager.GetScopeItems(ScopeObjectType.Money).OfType<MoneyScopeObject>())
+                {
+                    rows.Add(new ScopeItemViewModel
+                    {
+                        Id = m.Id,
+                        Name = $"{m.Amount:N0} zen",
+                        Kind = "Zen",
+                        X = m.PositionX,
+                        Y = m.PositionY,
+                        Distance = Distance(m.PositionX, m.PositionY, CharX, CharY),
+                        IsMoney = true,
+                        Color = Brushes.Gold,
+                    });
+                }
+
+                foreach (var row in rows.OrderBy(r => r.Distance))
+                {
+                    ScopeList.Add(row);
+                    ScopeItems.Add(row.Display + " " + row.Position);
+                }
+
+                SelectedScopeItem = ScopeList.FirstOrDefault(r => r.Id == selectedId);
+            });
         }
+
+        private static double Distance(byte x, byte y, int fromX, int fromY)
+            => Math.Sqrt(Math.Pow(x - fromX, 2) + Math.Pow(y - fromY, 2));
 
         /// <summary>
         /// Updates the inventory items display in the UI.
@@ -489,6 +651,7 @@ namespace MuOnlineConsole.GUI.ViewModels
 
                 BuildEquippedGrid();
                 BuildInventoryGrid();
+                BuildVaultGrid();
                 OnPropertyChanged(nameof(InventorySummary));
             });
         }
@@ -687,21 +850,76 @@ namespace MuOnlineConsole.GUI.ViewModels
             OnPropertyChanged(nameof(InventoryGridHeight));
         }
 
+        private void BuildVaultGrid()
+        {
+            VaultSlots.Clear();
+            var items = _characterState.VaultItems;
+            foreach (var kv in items.OrderBy(k => k.Key))
+            {
+                if (kv.Value == null) continue;
+                VaultSlots.Add(new VaultItemViewModel
+                {
+                    Slot = kv.Key,
+                    Name = _characterState.GetItemName(kv.Value),
+                    Icon = GetItemIcon(kv.Value).Image,
+                });
+            }
+
+            HasVaultItems = VaultSlots.Count > 0;
+            VaultSummary = $"Vault: {VaultSlots.Count} items · {_characterState.VaultZen:N0} zen";
+        }
+
+        [RelayCommand]
+        private Task WithdrawVaultItem(byte slot) => SendCommandAsync($"withdraw {slot}");
+
         /// <summary>
         /// Updates the skills display in the UI.
         /// </summary>
         public void UpdateSkillsDisplay()
         {
             Dispatcher.UIThread.InvokeAsync(() =>
-           {
-               SkillItems.Clear();
-               foreach (var skill in _characterState.GetSkills())
-               {
-                   SkillItems.Add($"ID: {skill.SkillId,-5} Lvl: {skill.SkillLevel,-2}");
-               }
-               if (!SkillItems.Any()) SkillItems.Add("(No skills)");
-           });
+            {
+                _fillingSkills = true;
+                try
+                {
+                    ushort previous = SelectedSkillOption?.Id ?? SelectedSkillId;
+
+                    SkillItems.Clear();
+                    SkillOptions.Clear();
+                    SkillOptions.Add(new SkillOptionViewModel { Id = 0, Name = "Ataque básico" });
+
+                    foreach (var skill in _characterState.GetSkills())
+                    {
+                        var info = SkillDatabase.Get(skill.SkillId);
+                        SkillOptions.Add(new SkillOptionViewModel
+                        {
+                            Id = skill.SkillId,
+                            Name = info?.Name ?? $"Skill {skill.SkillId}",
+                        });
+                        SkillItems.Add(string.Format("{0} — ID {1}, Lvl {2}, Mana {3}", info?.Name ?? "Skill", skill.SkillId, skill.SkillLevel, info?.Mana ?? 0));
+                    }
+
+                    if (!SkillItems.Any()) SkillItems.Add("(Sin skills)");
+
+                    SelectedSkillOption = SkillOptions.FirstOrDefault(o => o.Id == previous) ?? SkillOptions[0];
+                }
+                finally
+                {
+                    _fillingSkills = false;
+                }
+            });
         }
+
+        partial void OnSelectedSkillOptionChanged(SkillOptionViewModel? value)
+        {
+            if (_fillingSkills || value == null) return;
+            SelectedSkillId = value.Id;
+            OnPropertyChanged(nameof(SelectedSkillName));
+            _ = SendCommandAsync($"setskill {value.Id}");
+        }
+
+        partial void OnSelectedSkillIdChanged(ushort value)
+            => OnPropertyChanged(nameof(SelectedSkillName));
 
         /// <summary>
         /// Updates the character stats display in the UI.
@@ -852,6 +1070,12 @@ namespace MuOnlineConsole.GUI.ViewModels
             });
         }
 
+        partial void OnInventoryScaleChanged(double value)
+        {
+            OnPropertyChanged(nameof(InventoryScaleDisplay));
+            _settings.InventoryScale = value;
+        }
+
         partial void OnMapScaleChanged(double oldValue, double newValue)
         {
             OnPropertyChanged(nameof(MapWidth));
@@ -870,7 +1094,14 @@ namespace MuOnlineConsole.GUI.ViewModels
             {
                 _logger.LogDebug("Updating MapContainerSize from {OldSize} to {NewSize}", _currentMapContainerSize, newSize);
                 _currentMapContainerSize = newSize;
-                RecalculateScaleOnly();
+                if (UserZoomedMap)
+                {
+                    CalculateCanvasMargin();
+                }
+                else
+                {
+                    RecalculateScaleOnly();
+                }
             }
         }
 
@@ -1182,6 +1413,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         [RelayCommand]
         private void ZoomInMap()
         {
+            UserZoomedMap = true;
             MapScale = Math.Min(MapScale * ScaleStep, MaxMapScale);
             AddLogMessage($"Map zoomed in (Scale: {MapScale:F1})", LogLevel.Debug);
         }
@@ -1189,6 +1421,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         [RelayCommand]
         private void ZoomOutMap()
         {
+            UserZoomedMap = true;
             MapScale = Math.Max(MapScale / ScaleStep, MinMapScale);
             AddLogMessage($"Map zoomed out (Scale: {MapScale:F1})", LogLevel.Debug);
         }
@@ -1282,7 +1515,21 @@ namespace MuOnlineConsole.GUI.ViewModels
 
         // --- Map interaction & helper mode ---
 
+        public string SelectedSkillName => SelectedSkillId == 0 ? "Ataque básico" : SkillDatabase.GetName(SelectedSkillId);
+
+        [ObservableProperty] private ushort _selectedSkillId;
+        [ObservableProperty] private int _combatHits;
+        [ObservableProperty] private string _combatStatus = "Sin objetivo";
+        [ObservableProperty] private ObservableCollection<string> _combatLog = new();
+
+        [ObservableProperty] private double _inventoryScale = 1.0;
+        [ObservableProperty] private bool _userZoomedMap;
+
+        public string InventoryScaleDisplay => $"{InventoryScale * 100:0}%";
+        [ObservableProperty] private string _lastDamageText = "-";
+
         [ObservableProperty] private bool _helperEnabled;
+        [ObservableProperty] private bool _helperAttack = true;
         [ObservableProperty] private bool _helperPickup = true;
         [ObservableProperty] private bool _helperPotion = true;
         [ObservableProperty] private bool _helperRoam = true;
@@ -1323,6 +1570,100 @@ namespace MuOnlineConsole.GUI.ViewModels
             _ = _client.ProcessCommandAsync($"drop {slot} {tileX} {tileY}");
         }
 
+        /// <summary>Called by the packet handler when the server reports damage.</summary>
+        public void ReportDamage(ushort objectId, ushort damage, byte kind)
+        {
+            Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                bool isSelf = objectId == _characterState.Id;
+                string target = _mapObjectDictionary.TryGetValue(objectId, out var obj)
+                    ? (obj.OwnerName ?? obj.ToolTipText)
+                    : objectId.ToString("X4");
+
+                if (damage > 0)
+                {
+                    LastDamageText = damage.ToString();
+                    CombatStatus = isSelf ? $"Recibís {damage} de {target}" : $"Golpeás {damage} a {target}";
+                    if (!isSelf) CombatHits++;
+                }
+                else
+                {
+                    LastDamageText = "miss";
+                    CombatStatus = isSelf ? $"Te esquivan ({target})" : $"Fallas a {target}";
+                }
+
+                CombatLog.Add($"{DateTime.Now:HH:mm:ss} {CombatStatus}");
+                while (CombatLog.Count > 8) CombatLog.RemoveAt(0);
+            });
+        }
+
+        public void SetCombatTarget(string label)
+        {
+            Dispatcher.UIThread.InvokeAsync(() => CombatStatus = label);
+        }
+
+        [RelayCommand]
+        private void ZoomInventoryIn() => InventoryScale = Math.Min(2.0, Math.Round(InventoryScale + 0.15, 2));
+
+        [RelayCommand]
+        private void ZoomInventoryOut() => InventoryScale = Math.Max(0.5, Math.Round(InventoryScale - 0.15, 2));
+
+        [RelayCommand]
+        private void ResetInventoryZoom() => InventoryScale = 1.0;
+
+        [RelayCommand]
+        private void ResetMapZoom()
+        {
+            UserZoomedMap = false;
+            RecalculateScaleOnly();
+        }
+
+        [RelayCommand]
+        private Task ScopeInteract()
+        {
+            var row = SelectedScopeItem;
+            return row == null ? Task.CompletedTask : ActivateScopeItem(row);
+        }
+
+        /// <summary>
+        /// Runs the action that corresponds to the clicked scope object: items are picked up,
+        /// monsters are attacked (walking into range), NPCs are talked to and players are followed.
+        /// </summary>
+        public Task ActivateScopeItem(ScopeItemViewModel row)
+        {
+            SelectedScopeItem = row;
+            AddLogMessage($"🎯 {row.Kind}: {row.Name} ({row.X},{row.Y})", LogLevel.Information);
+
+            if (row.IsItem || row.IsMoney) return SendCommandAsync($"pickup {row.Id}");
+            if (row.IsMonster) return SendCommandAsync($"engage {row.Id}");
+            if (row.IsNpc) return SendCommandAsync($"talk {row.Id}");
+
+            var player = _scopeManager.GetScopeItems(ScopeObjectType.Player)
+                .OfType<PlayerScopeObject>()
+                .FirstOrDefault(p => p.Id == row.Id);
+            if (player != null && !string.Equals(player.Name, _characterState.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                return SendCommandAsync($"follow {player.Name}");
+            }
+
+            return SendCommandAsync($"walkto {row.X} {row.Y}");
+        }
+
+        [RelayCommand]
+        private Task ScopePickup() => SendCommandAsync("pickup near");
+
+        [RelayCommand]
+        private Task ScopeAttack()
+        {
+            var row = SelectedScopeItem;
+            return row != null && row.IsMonster
+                ? SendCommandAsync($"engage {row.Id}")
+                : SendCommandAsync("engagenear");
+        }
+
+        [RelayCommand]
+        private Task ScopeTalk() => SendCommandAsync("talk near");
+
         [RelayCommand]
         private async Task ToggleHelper()
         {
@@ -1332,6 +1673,13 @@ namespace MuOnlineConsole.GUI.ViewModels
                 await _client.ProcessCommandAsync(HelperEnabled ? "farm" : "stopfarm");
             }
             AddLogMessage(HelperEnabled ? "🤖 Helper enabled." : "🤖 Helper disabled.", LogLevel.Information);
+        }
+
+        [RelayCommand]
+        private void ToggleHelperAttack()
+        {
+            HelperAttack = !HelperAttack;
+            AddLogMessage($"🤖 Helper attack: {(HelperAttack ? "on" : "off")}.", LogLevel.Information);
         }
 
         [RelayCommand]

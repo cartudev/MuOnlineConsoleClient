@@ -148,14 +148,19 @@ namespace MuOnlineConsole.Client
                 break;
             }
 
-            if (move != null && move.FromStorage == 0)
+            if (move != null)
             {
-                RemoveInventoryItem(move.FromSlot);
+                switch (move.FromStorage)
+                {
+                    case 0: RemoveInventoryItem(move.FromSlot); break;
+                    case 2: RemoveVaultItem(move.FromSlot); break;
+                }
             }
 
-            if (targetStorage == 0)
+            switch (targetStorage)
             {
-                AddOrUpdateInventoryItem(targetSlot, itemData);
+                case 0: AddOrUpdateInventoryItem(targetSlot, itemData); break;
+                case 2: AddVaultItem(targetSlot, itemData); break;
             }
         }
 
@@ -170,6 +175,31 @@ namespace MuOnlineConsole.Client
         public IReadOnlyDictionary<byte, byte[]> StoreItems => new ReadOnlyDictionary<byte, byte[]>(_storeItems.ToDictionary(kv => kv.Key, kv => kv.Value));
         public void ClearStore() => _storeItems.Clear();
         public void AddStoreItem(byte slot, byte[] itemData) => _storeItems[slot] = itemData;
+
+        // NPC interaction state (shop / vault / chaos machine / lahap)
+        public bool StoreOpen { get; set; }
+        public byte NpcWindowType { get; set; }
+        public string? NpcWindowName { get; set; }
+        public bool IsVaultWindow => NpcWindowType == 2;
+        public bool IsChaosMachineWindow => NpcWindowType == 3;
+        public bool IsLahapWindow => NpcWindowType == 9;
+
+        // Vault contents
+        private readonly ConcurrentDictionary<byte, byte[]> _vaultItems = new();
+        public IReadOnlyDictionary<byte, byte[]> VaultItems => new ReadOnlyDictionary<byte, byte[]>(_vaultItems.ToDictionary(kv => kv.Key, kv => kv.Value));
+        public bool VaultLoaded { get; set; }
+        public void ClearVault() { _vaultItems.Clear(); VaultLoaded = false; }
+        public void AddVaultItem(byte slot, byte[] itemData) => _vaultItems[slot] = itemData;
+        public void RemoveVaultItem(byte slot) => _vaultItems.TryRemove(slot, out _);
+        public uint VaultZen { get; set; }
+
+        public void CloseNpcWindow()
+        {
+            StoreOpen = false;
+            NpcWindowType = 0xFF;
+            NpcWindowName = null;
+            _storeItems.Clear();
+        }
 
         public void AddOrUpdateTradeItem(byte slot, byte[] itemData) => _tradeItems[slot] = itemData;
         public void RemoveTradeItem(byte slot) => _tradeItems.TryRemove(slot, out _);

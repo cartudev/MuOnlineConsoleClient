@@ -1,3 +1,4 @@
+using System.Buffers;
 using Microsoft.Extensions.Logging;
 using MUnique.OpenMU.Network;
 using MuOnlineConsole.Networking.PacketHandling; // For PacketBuilder
@@ -453,6 +454,50 @@ namespace MuOnlineConsole.Networking.Services
                 _logger.LogError(ex, "💥 Error while sending SellItemToNpc.");
             }
         }
+
+        private async Task SendSimpleAsync(string name, Func<IBufferWriter<byte>, int> build)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send {Name}.", name);
+                return;
+            }
+
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() => build(_connectionManager.Connection.Output));
+                _logger.LogInformation("✔️ {Name} sent.", name);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending {Name}.", name);
+            }
+        }
+
+        /// <summary>Opens the warehouse (vault) window.</summary>
+        public Task SendWarehouseRequestAsync()
+            => SendSimpleAsync("WarehouseRequest", w => PacketBuilder.BuildWarehouseRequestPacket(w));
+
+        /// <summary>Stores the item of the given inventory slot into the warehouse.</summary>
+        public Task SendWarehouseStoreItemAsync(byte inventorySlot)
+            => SendSimpleAsync($"WarehouseStoreItem slot {inventorySlot}", w => PacketBuilder.BuildWarehouseStoreItemPacket(w, inventorySlot));
+
+        /// <summary>Takes the item of the given warehouse slot back into the inventory.</summary>
+        public Task SendWarehouseGetItemAsync(byte warehouseSlot)
+            => SendSimpleAsync($"WarehouseGetItem slot {warehouseSlot}", w => PacketBuilder.BuildWarehouseGetItemPacket(w, warehouseSlot));
+
+        /// <summary>Asks the chaos machine to execute a mix.</summary>
+        public Task SendChaosMachineMixAsync(byte mixType)
+            => SendSimpleAsync($"ChaosMachineMix type {mixType}", w => PacketBuilder.BuildChaosMachineMixRequest(w, mixType));
+
+        /// <summary>Closes the chaos machine crafting dialog.</summary>
+        public Task SendCloseCraftingDialogAsync()
+            => SendSimpleAsync("CloseCraftingDialog", w => PacketBuilder.BuildCloseCraftingDialogPacket(w));
+
+        /// <summary>Combines or disbands jewel stacks at Lahap.</summary>
+        public Task SendLahapJewelMixAsync(byte operation, byte itemType, byte stackSize, byte sourceSlot)
+            => SendSimpleAsync($"LahapJewelMix op {operation} item {itemType} stack {stackSize}",
+                w => PacketBuilder.BuildLahapJewelMixRequest(w, operation, itemType, stackSize, sourceSlot));
 
         /// <summary>
         /// Sends a trade request to another player.

@@ -449,6 +449,100 @@ namespace MuOnlineConsole.Networking.PacketHandling
         }
 
         /// <summary>
+        /// Builds a warehouse (vault) open request. Season 6 uses C3 03 81.
+        /// </summary>
+        public static int BuildWarehouseRequestPacket(IBufferWriter<byte> writer)
+        {
+            const int length = 3;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = length;
+            span[2] = 0x81;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a "store item into the warehouse" request (C3 04 82 + inventory slot).
+        /// </summary>
+        public static int BuildWarehouseStoreItemPacket(IBufferWriter<byte> writer, byte inventorySlot)
+        {
+            const int length = 4;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = length;
+            span[2] = 0x82;
+            span[3] = inventorySlot;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a "take item out of the warehouse" request (C3 04 83 + warehouse slot).
+        /// </summary>
+        public static int BuildWarehouseGetItemPacket(IBufferWriter<byte> writer, byte warehouseSlot)
+        {
+            const int length = 4;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = length;
+            span[2] = 0x83;
+            span[3] = warehouseSlot;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a chaos machine mix request (C3 04 86 + mix type). The items must already be
+        /// placed in the chaos machine dialog slots.
+        /// </summary>
+        public static int BuildChaosMachineMixRequest(IBufferWriter<byte> writer, byte mixType)
+        {
+            const int length = 4;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = length;
+            span[2] = 0x86;
+            span[3] = mixType;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a close-crafting-dialog request (C3 03 87).
+        /// </summary>
+        public static int BuildCloseCraftingDialogPacket(IBufferWriter<byte> writer)
+        {
+            const int length = 3;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = length;
+            span[2] = 0x87;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a Lahap jewel mix/unmix request (C3 07 BC). ItemType values follow the
+        /// classic client table (0 = Bless, 1 = Soul, 2 = Life, 3 = Creation, 4 = Guardian,
+        /// 5 = Harmony, 6 = Chaos).
+        /// </summary>
+        public static int BuildLahapJewelMixRequest(IBufferWriter<byte> writer, byte operation, byte itemType, byte stackSize, byte sourceSlot)
+        {
+            const int length = 7;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = length;
+            span[2] = 0xBC;
+            span[3] = operation;
+            span[4] = itemType;
+            span[5] = stackSize;
+            span[6] = sourceSlot;
+            return length;
+        }
+
+        /// <summary>
         /// Builds a trade request (C3 36) for the given player id.
         /// </summary>
         public static int BuildTradeRequestPacket(IBufferWriter<byte> writer, ushort playerId)

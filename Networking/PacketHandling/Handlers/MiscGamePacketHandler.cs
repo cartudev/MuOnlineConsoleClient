@@ -46,7 +46,11 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
             {
                 if (packet.Length >= 4)
                 {
-                    _logger.LogInformation("🗨️ NPC window opened: {Window}", packet.Span[3]);
+                    byte window = packet.Span[3];
+                    _characterState.StoreOpen = true;
+                    _characterState.NpcWindowType = window;
+                    _logger.LogInformation("🗨️ NPC window opened: {Window} ({Data})", window, Convert.ToHexString(packet.Span));
+                    _client.ViewModel.AddLogMessage($"🗨️ Ventana NPC abierta: tipo {window}.", LogLevel.Debug);
                 }
             }
             catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing NpcWindowResponse."); }
@@ -62,22 +66,118 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
                 byte window = packet.Span[4];
                 byte count = packet.Span[5];
                 const int itemSize = 13; // 1 byte slot + 12 bytes item data (Season 6)
-                _characterState.ClearStore();
-                _characterState.StoreWindowType = window;
-                _logger.LogInformation("🛒 Store list: window={Window}, items={Count}", window, count);
+
+                // The same packet is used for merchant shops and for the vault: when the open NPC
+                // window is the vault (2), the list contains the warehouse items.
+                bool isVault = _characterState.NpcWindowType == 2;
+                if (isVault)
+                {
+                    _characterState.ClearVault();
+                }
+                else
+                {
+                    _characterState.ClearStore();
+                    _characterState.StoreWindowType = window;
+                    _characterState.StoreOpen = true;
+                }
+
+                _logger.LogInformation("{Kind} list: window={Window}, items={Count}", isVault ? "🏦 Vault" : "🛒 Store", window, count);
 
                 int offset = 6;
                 for (int i = 0; i < count && offset + itemSize <= packet.Length; i++)
                 {
                     byte slot = packet.Span[offset];
                     var itemData = packet.Slice(offset + 1, 12).ToArray();
-                    _characterState.AddStoreItem(slot, itemData);
                     string name = ItemDatabase.GetItemName(itemData) ?? "Unknown item";
-                    _logger.LogInformation("STORE slot={Slot} item={Item}", slot, name);
+
+                    if (isVault)
+                    {
+                        _characterState.AddVaultItem(slot, itemData);
+                        _logger.LogInformation("VAULT slot={Slot} item={Item}", slot, name);
+                    }
+                    else
+                    {
+                        _characterState.AddStoreItem(slot, itemData);
+                        _logger.LogInformation("STORE slot={Slot} item={Item}", slot, name);
+                    }
+
                     offset += itemSize;
                 }
+
+                if (isVault)
+                {
+                    _characterState.VaultLoaded = true;
+                }
+
+                _client.ViewModel.UpdateInventoryDisplay();
             }
             catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing StoreItemList."); }
+            return Task.CompletedTask;
+        }
+
+        [PacketHandler(0x33, PacketRouter.NoSubCode)] // NpcItemSellResult
+        public Task HandleNpcItemSellResultAsync(Memory<byte> packet)
+        {
+            try
+            {
+                if (packet.Length >= 8)
+                {
+                    bool success = packet.Span[3] != 0;
+                    uint money = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(packet.Span.Slice(4, 4));
+                    if (success)
+                    {
+                        _characterState.UpdateInventoryZen(money);
+                        _logger.LogInformation("💰 Item sold. Zen now {Money}.", money);
+                        _client.ViewModel.AddLogMessage($"💰 Vendido. Zen: {money:N0}.", LogLevel.Information);
+                        _client.ViewModel.UpdateInventoryDisplay();
+                    }
+                    else
+                    {
+                        _client.ViewModel.AddLogMessage("💰 No se pudo vender el item.", LogLevel.Warning);
+                    }
+                }
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing NpcItemSellResult."); }
+            return Task.CompletedTask;
+        }
+
+        [PacketHandler(0x81, PacketRouter.NoSubCode)] // WarehouseItemList (vault)
+        public Task HandleWarehouseItemListAsync(Memory<byte> packet)
+        {
+            try
+            {
+                _logger.LogInformation("🏦 Warehouse list packet ({Length} bytes): {Data}", packet.Length, Convert.ToHexString(packet.Span));
+                _characterState.StoreOpen = true;
+                _characterState.NpcWindowType = 2;
+                _characterState.VaultLoaded = true;
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing WarehouseItemList."); }
+            return Task.CompletedTask;
+        }
+
+        [PacketHandler(0x82, PacketRouter.NoSubCode)] // WarehouseMoneyUpdate / closed
+        public Task HandleWarehouseMoneyAsync(Memory<byte> packet)
+        {
+            try
+            {
+                _logger.LogInformation("🏦 Warehouse money/close packet ({Length} bytes): {Data}", packet.Length, Convert.ToHexString(packet.Span));
+                if (packet.Length >= 8)
+                {
+                    _characterState.VaultZen = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(packet.Span.Slice(4, 4));
+                }
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing WarehouseMoney."); }
+            return Task.CompletedTask;
+        }
+
+        [PacketHandler(0x83, PacketRouter.NoSubCode)] // Warehouse closed
+        public Task HandleWarehouseClosedAsync(Memory<byte> packet)
+        {
+            try
+            {
+                _logger.LogInformation("🏦 Warehouse closed ({Data})", Convert.ToHexString(packet.Span));
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing WarehouseClosed."); }
             return Task.CompletedTask;
         }
 
@@ -197,6 +297,7 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
                     byte kind = span[7];
                     _logger.LogInformation("💥 ObjectHit: object=0x{ObjectId:X4} ({Dec}) damage={Damage} kind={Kind}",
                         objectId, objectId, damage, kind & 0x0F);
+                    _client.ViewModel.ReportDamage(objectId, damage, (byte)(kind & 0x0F));
                 }
             }
             catch (Exception ex)

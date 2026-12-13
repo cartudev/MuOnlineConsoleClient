@@ -192,6 +192,8 @@ namespace MuOnlineConsole.Networking.PacketHandling
                 return ExecuteHandler(mainCodeHandler, packet, code, NoSubCode); // Execute the main code handler
             }
 
+            _logger.LogWarning("⚠️ Unhandled packet payload ({Mode}, {Length} bytes): {Data}",
+                _isConnectServerRouting ? "CS" : "GS", packet.Length, Convert.ToHexString(packet.Span));
             LogUnhandled(code, subCode); // Log unhandled packet if no handler is found
             return Task.CompletedTask;
         }

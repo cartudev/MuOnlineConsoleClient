@@ -16,6 +16,21 @@ namespace MuOnlineConsole.Client
         private readonly CharacterState _characterState; // Needed for position-based calculations to determine proximity
         private readonly ConcurrentDictionary<ushort, ScopeObject> _objectsInScope = new(); // Thread-safe dictionary to store objects in scope, using masked IDs as keys
 
+        // Last seen position per NPC type number: lets the client walk back to a merchant/vault
+        // keeper which is currently out of the scope range.
+        private readonly ConcurrentDictionary<ushort, (byte X, byte Y)> _knownNpcPositions = new();
+
+        public (byte X, byte Y)? GetKnownNpcPosition(ushort typeNumber)
+            => _knownNpcPositions.TryGetValue(typeNumber, out var pos) ? pos : null;
+
+        public void RememberNpcPosition(ushort typeNumber, byte x, byte y)
+        {
+            if (x != 0 || y != 0)
+            {
+                _knownNpcPositions[typeNumber] = (x, y);
+            }
+        }
+
         /// <summary>
         /// Initializes a new instance of the <see cref="ScopeManager"/> class.
         /// </summary>
@@ -63,6 +78,10 @@ namespace MuOnlineConsole.Client
         public void AddOrUpdateNpcInScope(ushort maskedId, ushort rawId, byte x, byte y, ushort typeNumber, string? name = null)
         {
             var npc = new NpcScopeObject(maskedId, rawId, x, y, typeNumber, name);
+            if (x != 0 || y != 0)
+            {
+                _knownNpcPositions[typeNumber] = (x, y);
+            }
             _objectsInScope.AddOrUpdate(maskedId, npc, (_, existing) =>
             {
                 existing.PositionX = x;

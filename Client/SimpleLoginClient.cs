@@ -57,6 +57,9 @@ namespace MuOnlineConsole.Client
         public bool LastPickupSucceeded { get; set; } = false;
         public bool PickupHandled { get; set; } = false;
 
+        /// <summary>Skill used by the helper/attack actions (0 = basic hit).</summary>
+        public ushort SelectedSkillId { get; set; }
+
         /// <summary>When true, incoming trade requests are accepted automatically (the confirm button still has to be pressed).</summary>
         public bool TradeAutoAccept { get; set; } = true;
 
@@ -411,6 +414,28 @@ namespace MuOnlineConsole.Client
                 case "say": await HandleSayCommandAsync(args); break;
                 case "whisper": await HandleWhisperCommandAsync(args); break;
                 case "talk": await HandleTalkCommandAsync(args); break;
+                case "npc": ListNearbyNpcs(); break;
+                case "engage": await HandleEngageCommandAsync(args); break;
+                case "engagenear": await HandleEngageNearCommandAsync(); break;
+                case "shop": await HandleShopCommandAsync(); break;
+                case "selljunk": await HandleSellJunkCommandAsync(args); break;
+                case "vault": await HandleVaultCommandAsync(args); break;
+                case "deposit": await HandleDepositCommandAsync(args); break;
+                case "withdraw": await HandleWithdrawCommandAsync(args); break;
+                case "chaos": await HandleChaosCommandAsync(args); break;
+                case "jewelmix": await HandleJewelMixCommandAsync(args); break;
+                case "setskill":
+                    if (args.Length == 1 && ushort.TryParse(args[0], out ushort skillSet))
+                    {
+                        SelectedSkillId = skillSet;
+                        _viewModel.SelectedSkillId = skillSet;
+                        _viewModel.SelectedSkillOption = _viewModel.SkillOptions.FirstOrDefault(o => o.Id == skillSet);
+                        _viewModel.AddLogMessage(skillSet == 0
+                            ? "⚔️ Ataque básico seleccionado."
+                            : $"✨ Skill {skillSet} ({SkillDatabase.GetName(skillSet)}) seleccionada.", LogLevel.Information);
+                    }
+                    else _viewModel.AddLogMessage("Usage: setskill <skillId|0>", LogLevel.Warning);
+                    break;
                 case "inv": HandleInventoryCommand(); break;
                 case "refreshinv": await _characterService.SendInventoryRequestAsync(); break;
                 case "equip": await HandleEquipCommandAsync(args); break;
@@ -514,36 +539,8 @@ namespace MuOnlineConsole.Client
             if (_isWalking) { _viewModel.AddLogMessage("🚶 Cannot walk - already walking.", LogLevel.Warning); return; }
             if (args.Length == 2 && byte.TryParse(args[0], out byte targetX) && byte.TryParse(args[1], out byte targetY))
             {
-                byte startX = _characterState.PositionX;
-                byte startY = _characterState.PositionY;
-
-                var terrain = GetTerrain();
-                if (terrain != null)
-                {
-                    var astarPath = PathFinder.FindPath(terrain, startX, startY, targetX, targetY);
-                    if (astarPath is { Count: 0 })
-                    {
-                        _viewModel.AddLogMessage("🚶 Already at location.", LogLevel.Information);
-                        return;
-                    }
-
-                    if (astarPath != null)
-                    {
-                        _viewModel.AddLogMessage($"🧭 A* path: {astarPath.Count} steps ({startX},{startY}) -> ({targetX},{targetY}).", LogLevel.Information);
-                        await WalkPathAsync(targetX, targetY);
-                        return;
-                    }
-
-                    _viewModel.AddLogMessage("🧭 No A* path found to that cell; falling back to straight line.", LogLevel.Warning);
-                }
-
-                var generatedPath = GenerateSimplePathTowards(startX, startY, targetX, targetY);
-                if (generatedPath.Length > 0)
-                {
-                    _viewModel.AddLogMessage($"🚶 Walking from ({startX},{startY}) towards ({targetX},{targetY})...", LogLevel.Information);
-                    await StartWalkSequenceAsync(generatedPath, targetX, targetY);
-                }
-                else { _viewModel.AddLogMessage("🚶 Already at location or no path.", LogLevel.Information); }
+                _viewModel.AddLogMessage($"🚶 Walking to ({targetX},{targetY})...", LogLevel.Information);
+                await WalkPathAsync(targetX, targetY);
             }
             else { _viewModel.AddLogMessage("Usage: walkto <X> <Y>", LogLevel.Warning); }
         }
@@ -571,13 +568,69 @@ namespace MuOnlineConsole.Client
             return _terrain;
         }
 
+        private readonly SemaphoreSlim _walkGate = new(1, 1);
+
+        /// <summary>
+        /// Waits until the server confirmed the walk block, so a new walk packet is never sent while
+        /// the previous one is still being processed (that made the character rubber-band and made
+        /// NPC interactions fail because the server position was out of sync).
+        /// </summary>
+        private async Task<bool> WaitForWalkResultAsync(int startX, int startY, int expectedX, int expectedY, int chunk)
+        {
+            var deadline = DateTime.UtcNow.AddMilliseconds(4000 + (chunk * 1000));
+            var lastChange = DateTime.UtcNow;
+            int lastX = _characterState.PositionX;
+            int lastY = _characterState.PositionY;
+
+            while (DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(60);
+
+                int x = _characterState.PositionX;
+                int y = _characterState.PositionY;
+                if (x == expectedX && y == expectedY)
+                {
+                    return true;
+                }
+
+                if (x != lastX || y != lastY)
+                {
+                    lastX = x;
+                    lastY = y;
+                    lastChange = DateTime.UtcNow;
+                }
+                else if ((x != startX || y != startY) && (DateTime.UtcNow - lastChange).TotalMilliseconds >= 900)
+                {
+                    // The server stopped somewhere before the expected tile (blocked step).
+                    return true;
+                }
+            }
+
+            return _characterState.PositionX != startX || _characterState.PositionY != startY;
+        }
+
         private async Task WalkPathAsync(byte targetX, byte targetY)
         {
+            // Only one walk sequence at a time; the server rejects overlapping walk requests.
+            if (!await _walkGate.WaitAsync(4000))
+            {
+                _viewModel.AddLogMessage("🚶 Walk ignored: another movement is in progress.", LogLevel.Debug);
+                return;
+            }
+
             var terrain = GetTerrain();
             if (terrain == null)
             {
-                // No terrain file for this map: walk step by step towards the target.
-                await WalkSimpleTowardsAsync(targetX, targetY);
+                try
+                {
+                    _isWalking = true;
+                    await WalkSimpleTowardsAsync(targetX, targetY);
+                }
+                finally
+                {
+                    _isWalking = false;
+                    _walkGate.Release();
+                }
                 return;
             }
 
@@ -585,8 +638,20 @@ namespace MuOnlineConsole.Client
             var blockedMoves = new HashSet<(int X, int Y, byte Direction)>();
             var blockedCells = new HashSet<(int X, int Y)>();
             var failures = new Dictionary<(int X, int Y), int>();
+
+            // Living objects occupy their tile: the server rejects steps into them, so treat every
+            // NPC/monster in scope as a wall while pathfinding.
+            foreach (var occupied in _scopeManager.GetScopeItems(ScopeObjectType.Npc).OfType<NpcScopeObject>())
+            {
+                if (occupied.PositionX != 0 || occupied.PositionY != 0)
+                {
+                    blockedCells.Add((occupied.PositionX, occupied.PositionY));
+                }
+            }
+            bool triedStandCell = false;
             var started = DateTime.UtcNow;
-            const int maxChunk = 10;
+            const int maxChunk = 1;
+            const int stepPacingMs = 560; // the server rejects steps which are sent faster than the walk speed
 
             try
             {
@@ -608,9 +673,22 @@ namespace MuOnlineConsole.Client
                     }
 
                     var path = PathFinder.FindPath(terrain, startX, startY, targetX, targetY, blockedMoves, blockedCells);
+                    if (path == null && !triedStandCell)
+                    {
+                        // The clicked tile may be a wall/NPC: walk to the closest walkable neighbour instead.
+                        triedStandCell = true;
+                        var (standX, standY) = FindStandCell(targetX, targetY);
+                        if (standX != targetX || standY != targetY)
+                        {
+                            targetX = standX;
+                            targetY = standY;
+                            continue;
+                        }
+                    }
+
                     if (path == null)
                     {
-                        _viewModel.AddLogMessage("🧭 No path available; stopping.", LogLevel.Warning);
+                        _viewModel.AddLogMessage($"🧭 No path to ({targetX},{targetY}); stopping.", LogLevel.Warning);
                         break;
                     }
 
@@ -619,48 +697,53 @@ namespace MuOnlineConsole.Client
                         break;
                     }
 
-                    bool moved = false;
-
-                    // Try a large chunk first; on rejection narrow it down.
-                    foreach (int chunkSize in new[] { maxChunk, 4, 1 })
+                    int chunk = Math.Min(maxChunk, path.Count);
+                    int expectedX = startX;
+                    int expectedY = startY;
+                    for (int i = 0; i < chunk; i++)
                     {
-                        int chunk = Math.Min(chunkSize, path.Count);
-                        var directions = path.Take(chunk).Select(TranslateDirection).ToArray();
-                        await _characterService.SendWalkRequestAsync((byte)startX, (byte)startY, directions);
+                        var (dx, dy) = DirectionOffsets[path[i]];
+                        expectedX += dx;
+                        expectedY += dy;
+                    }
 
-                        // Let the server apply the steps at normal walking speed.
-                        await Task.Delay(250 + (chunk * 350));
+                    var directions = path.Take(chunk).Select(TranslateDirection).ToArray();
+                    var sentAt = DateTime.UtcNow;
+                    await _characterService.SendWalkRequestAsync((byte)startX, (byte)startY, directions);
 
-                        if (_characterState.PositionX != startX || _characterState.PositionY != startY)
-                        {
-                            moved = true;
-                            break;
-                        }
+                    bool moved = await WaitForWalkResultAsync(startX, startY, expectedX, expectedY, chunk);
 
-                        if (chunk == 1)
-                        {
-                            var (dx, dy) = DirectionOffsets[path[0]];
-                            var destination = (X: startX + dx, Y: startY + dy);
-                            failures[destination] = failures.GetValueOrDefault(destination) + 1;
-                            _logger.LogWarning("🧭 Step blocked at ({X},{Y}) dir {Dir}; re-routing (cell failures: {Count}).",
-                                startX, startY, path[0], failures[destination]);
-
-                            if (failures[destination] >= 2)
-                            {
-                                blockedCells.Add(destination);
-                            }
-                        }
+                    // Pace the next step: sending them at network speed makes the server's walk speed
+                    // validation drop packets (the character looks stuck even though the tile is free).
+                    var elapsed = (int)(DateTime.UtcNow - sentAt).TotalMilliseconds;
+                    if (elapsed < stepPacingMs)
+                    {
+                        await Task.Delay(stepPacingMs - elapsed);
                     }
 
                     if (!moved)
                     {
-                        continue;
+                        var (dx, dy) = DirectionOffsets[path[0]];
+                        var destination = (X: startX + dx, Y: startY + dy);
+                        failures[destination] = failures.GetValueOrDefault(destination) + 1;
+                        blockedMoves.Add((startX, startY, path[0]));
+                        if (failures[destination] >= 2)
+                        {
+                            blockedCells.Add(destination);
+                        }
+
+                        _logger.LogWarning("🧭 Step blocked at ({X},{Y}) dir {Dir}; re-routing (cell failures: {Count}).",
+                            startX, startY, path[0], failures[destination]);
+
+                        // Give the server a moment; retrying immediately keeps the walk queue desynchronized.
+                        await Task.Delay(700);
                     }
                 }
             }
             finally
             {
                 _isWalking = false;
+                _walkGate.Release();
             }
         }
 
@@ -818,19 +901,506 @@ namespace MuOnlineConsole.Client
         private async Task HandleTalkCommandAsync(string[] args)
         {
             if (!IsInGame) { _viewModel.AddLogMessage("Cannot talk - not in game.", LogLevel.Warning); return; }
+
+            NpcScopeObject? target = null;
             if (args.Length == 1 && ushort.TryParse(args[0], out ushort npcId))
             {
-                await _characterService.SendTalkToNpcAsync(npcId);
+                target = _scopeManager.GetScopeItems(ScopeObjectType.Npc)
+                    .OfType<NpcScopeObject>()
+                    .FirstOrDefault(o => o.Id == npcId || o.RawId == npcId);
             }
             else if (args.Length == 1 && args[0].Equals("near", StringComparison.OrdinalIgnoreCase))
             {
-                var target = FindNearestNpc(4);
-                if (target == null) { _viewModel.AddLogMessage("No NPC nearby.", LogLevel.Information); return; }
-                await _characterService.SendTalkToNpcAsync(target.Id);
+                target = FindNearestNpc(n => NpcDatabase.IsNpc(n.TypeNumber), 100);
+            }
+
+            if (target == null)
+            {
+                _viewModel.AddLogMessage("Usage: talk <npcId|near>  (see 'npc' for nearby NPCs)", LogLevel.Warning);
+                return;
+            }
+
+            if (!await WalkNearAsync(target.PositionX, target.PositionY, 3.5))
+            {
+                _viewModel.AddLogMessage("🗨️ Could not get close enough to the NPC.", LogLevel.Warning);
+                return;
+            }
+
+            await TalkToNpcAsync(target);
+        }
+
+        private static double DistanceTo(byte x, byte y, int fromX, int fromY)
+            => Math.Sqrt(Math.Pow(x - fromX, 2) + Math.Pow(y - fromY, 2));
+
+        private double DistanceTo(byte x, byte y)
+            => DistanceTo(x, y, _characterState.PositionX, _characterState.PositionY);
+
+        private NpcScopeObject? FindNearestNpc(Func<NpcScopeObject, bool> predicate, double maxDistance)
+        {
+            return _scopeManager.GetScopeItems(ScopeObjectType.Npc)
+                .OfType<NpcScopeObject>()
+                .Where(n => n.PositionX != 0 || n.PositionY != 0)
+                .Where(predicate)
+                .Select(n => new { Obj = n, Distance = DistanceTo(n.PositionX, n.PositionY) })
+                .Where(x => x.Distance <= maxDistance)
+                .OrderBy(x => x.Distance)
+                .Select(x => x.Obj)
+                .FirstOrDefault();
+        }
+
+        /// <summary>
+        /// Finds a walkable tile next to the given one. The tile itself is never returned: standing on
+        /// an NPC/item tile makes the server reject every following step.
+        /// </summary>
+        private (byte X, byte Y) FindStandCell(byte x, byte y)
+        {
+            var terrain = GetTerrain();
+            if (terrain == null) return (x, y);
+
+            for (int radius = 1; radius <= 4; radius++)
+            {
+                var candidates = new List<(int X, int Y)>();
+                for (int dy = -radius; dy <= radius; dy++)
+                {
+                    for (int dx = -radius; dx <= radius; dx++)
+                    {
+                        if (Math.Abs(dx) != radius && Math.Abs(dy) != radius) continue;
+                        int nx = x + dx;
+                        int ny = y + dy;
+                        if (nx is < 0 or > 255 || ny is < 0 or > 255) continue;
+                        if (terrain.IsWalkable(nx, ny)) candidates.Add((nx, ny));
+                    }
+                }
+
+                if (candidates.Count > 0)
+                {
+                    var best = candidates.OrderBy(c => DistanceTo((byte)c.X, (byte)c.Y)).First();
+                    return ((byte)best.X, (byte)best.Y);
+                }
+            }
+
+            return (x, y);
+        }
+
+        /// <summary>Walks until the character is within <paramref name="maxDistance"/> of the tile.</summary>
+        private async Task<bool> WalkNearAsync(byte x, byte y, double maxDistance)
+        {
+            if (DistanceTo(x, y) <= maxDistance) return true;
+
+            var (standX, standY) = FindStandCell(x, y);
+            if (standX != x || standY != y)
+            {
+                await WalkPathAsync(standX, standY);
+            }
+
+            return DistanceTo(x, y) <= maxDistance + 1.0;
+        }
+
+        private async Task TalkToNpcAsync(NpcScopeObject npc)
+        {
+            string name = NpcDatabase.GetNpcName(npc.TypeNumber);
+            _characterState.StoreOpen = false;
+            _characterState.NpcWindowType = 0xFF;
+            _viewModel.AddLogMessage($"🗨️ Hablando con {name} (id {npc.Id:X4})...", LogLevel.Information);
+            await _characterService.SendTalkToNpcAsync(npc.Id);
+
+            if (await WaitUntilAsync(() => _characterState.StoreOpen, 5000))
+            {
+                string windowName = _characterState.NpcWindowType switch
+                {
+                    0 or 1 => "tienda",
+                    2 => "vault",
+                    3 => "chaos machine",
+                    9 => "Lahap (joyas)",
+                    _ => $"ventana {_characterState.NpcWindowType}",
+                };
+                _viewModel.AddLogMessage($"🛒 {name}: {windowName} abierta.", LogLevel.Information);
+
+                if (_characterState.IsVaultWindow)
+                {
+                    _characterState.VaultLoaded = true;
+                }
             }
             else
             {
-                _viewModel.AddLogMessage("Usage: talk <npcId|near>", LogLevel.Warning);
+                _viewModel.AddLogMessage($"🛒 {name} no abrió ninguna ventana (¿no es mercader?).", LogLevel.Warning);
+            }
+        }
+
+        private void ListNearbyNpcs()
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot list NPCs - not in game.", LogLevel.Warning); return; }
+
+            var list = _scopeManager.GetScopeItems(ScopeObjectType.Npc)
+                .OfType<NpcScopeObject>()
+                .Where(n => n.PositionX != 0 || n.PositionY != 0)
+                .Select(n => new
+                {
+                    Npc = n,
+                    Name = NpcDatabase.GetNpcName(n.TypeNumber),
+                    Distance = DistanceTo(n.PositionX, n.PositionY),
+                    IsNpc = NpcDatabase.IsNpc(n.TypeNumber),
+                    IsMerchant = NpcDatabase.IsMerchant(n.TypeNumber),
+                })
+                .OrderBy(n => n.Distance)
+                .ToList();
+
+            if (list.Count == 0) { _viewModel.AddLogMessage("No NPCs in scope.", LogLevel.Information); return; }
+
+            foreach (var n in list)
+            {
+                string kind = n.IsNpc ? (n.IsMerchant ? "MERCADER" : "NPC") : "monstruo";
+                _viewModel.AddLogMessage(
+                    $"  [{kind}] {n.Name} — id {n.Npc.Id:X4} ({n.Npc.Id}) tipo {n.Npc.TypeNumber} en ({n.Npc.PositionX},{n.Npc.PositionY}) d={n.Distance:0.0}",
+                    n.IsNpc ? LogLevel.Information : LogLevel.Debug);
+            }
+        }
+
+        private async Task<bool> OpenShopAsync()
+        {
+            if (_characterState.StoreOpen) return true;
+
+            var npc = FindNearestNpc(n => NpcDatabase.IsMerchant(n.TypeNumber), 150);
+            if (npc == null)
+            {
+                // Walk to the last known merchant position (NPCs don't move).
+                (byte X, byte Y)? merchantPosition = null;
+                foreach (ushort merchantType in new ushort[] { 255, 254, 253, 250, 248, 247, 246, 245, 244, 243 })
+                {
+                    merchantPosition = _scopeManager.GetKnownNpcPosition(merchantType);
+                    if (merchantPosition != null) break;
+                }
+
+                if (merchantPosition != null)
+                {
+                    _viewModel.AddLogMessage("🛒 Caminando al mercader...", LogLevel.Information);
+                    await WalkNearAsync(merchantPosition.Value.X, merchantPosition.Value.Y, 4.0);
+                    npc = FindNearestNpc(n => NpcDatabase.IsMerchant(n.TypeNumber), 8.0);
+                }
+            }
+
+            if (npc == null)
+            {
+                _viewModel.AddLogMessage("🛒 No hay mercader cerca. Acercate a uno y probá de nuevo (usá 'npc').", LogLevel.Warning);
+                return false;
+            }
+
+            if (!await WalkNearAsync(npc.PositionX, npc.PositionY, 3.5))
+            {
+                _viewModel.AddLogMessage("🛒 No pude acercarme al mercader.", LogLevel.Warning);
+                return false;
+            }
+
+            await TalkToNpcAsync(npc);
+            return _characterState.StoreOpen;
+        }
+
+        private async Task HandleShopCommandAsync()
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot open shop - not in game.", LogLevel.Warning); return; }
+            if (!await OpenShopAsync()) return;
+
+            var items = _characterState.StoreItems;
+            _viewModel.AddLogMessage($"🛒 Tienda abierta: {items.Count} items. Usá 'buy <slot>' para comprar y 'sell <slot>' / 'selljunk' para vender.", LogLevel.Information);
+            foreach (var kv in items.OrderBy(k => k.Key))
+            {
+                _viewModel.AddLogMessage($"  #{kv.Key}: {_characterState.GetItemName(kv.Value)}", LogLevel.Debug);
+            }
+        }
+
+        private bool IsJunkItem(byte[] data)
+        {
+            if (data == null || data.Length < 6) return false;
+
+            byte group = (byte)(data[5] >> 4);
+            if (group is >= 12 and <= 15) return false; // jewels, wings, rings, potions, boxes, scrolls
+
+            var info = ItemCatalog.Get(data);
+            if (info == null) return false; // unknown item: never sell automatically
+            if (info.Kind is "hp" or "mp" or "jewel" or "box" or "wing") return false;
+
+            // Never sell gear the character cannot comfortably use yet (those are the valuable drops).
+            if (info.RequiredLevel > _characterState.Level + 3) return false;
+
+            byte options = data[1];
+            int level = (options & 0x78) >> 3;
+            if (level >= 3) return false;
+            if ((options & 0x04) != 0 || (options & 0x80) != 0) return false; // luck / skill
+            if ((data[3] & 0xF0) != 0 || (data[4] & 0x0F) != 0) return false; // excellent options
+
+            return true;
+        }
+
+        private async Task HandleSellJunkCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot sell - not in game.", LogLevel.Warning); return; }
+
+            var candidates = _characterState.GetInventoryItems()
+                .Where(kv => kv.Key >= 12 && kv.Value != null && IsJunkItem(kv.Value))
+                .OrderBy(kv => kv.Key)
+                .ToList();
+
+            if (candidates.Count == 0)
+            {
+                _viewModel.AddLogMessage("💰 No hay items 'junk' para vender (se conservan joyas, pociones, +3 o mejores, Luck/Skill/Exc y gear de nivel alto).", LogLevel.Information);
+                return;
+            }
+
+            bool confirm = args.Length >= 1 && args[0].Equals("confirm", StringComparison.OrdinalIgnoreCase);
+            if (!confirm)
+            {
+                _viewModel.AddLogMessage($"💰 Se venderían {candidates.Count} items. Usá 'selljunk confirm' para ejecutar:", LogLevel.Information);
+                foreach (var kv in candidates)
+                {
+                    _viewModel.AddLogMessage($"  · {_characterState.GetItemName(kv.Value)} (slot {kv.Key})", LogLevel.Information);
+                }
+                return;
+            }
+
+            if (!await OpenShopAsync()) return;
+
+            _viewModel.AddLogMessage($"💰 Vendiendo {candidates.Count} items al mercader...", LogLevel.Information);
+            foreach (var kv in candidates)
+            {
+                string name = _characterState.GetItemName(kv.Value);
+                await _characterService.SendSellItemToNpcAsync(kv.Key);
+                _viewModel.AddLogMessage($"  → {name} (slot {kv.Key})", LogLevel.Information);
+                await Task.Delay(350);
+            }
+        }
+
+        private async Task<NpcScopeObject?> OpenVaultAsync()
+        {
+            if (_characterState.StoreOpen && _characterState.IsVaultWindow) return null; // already open
+
+            // Warehouse keepers: 'Safety Guardian' (240) / 241. If it is out of scope, walk to its
+            // last known position (NPCs are static).
+            var npc = FindNearestNpc(n => n.TypeNumber is 240 or 241, 150);
+            if (npc == null)
+            {
+                var known = _scopeManager.GetKnownNpcPosition(240) ?? _scopeManager.GetKnownNpcPosition(241);
+                if (known != null)
+                {
+                    _viewModel.AddLogMessage("🏦 Caminando al vault keeper...", LogLevel.Information);
+                    await WalkNearAsync(known.Value.X, known.Value.Y, 4.0);
+                    npc = FindNearestNpc(n => n.TypeNumber is 240 or 241, 8.0);
+                }
+            }
+
+            if (npc == null)
+            {
+                _viewModel.AddLogMessage("🏦 No hay vault keeper cerca (Safety Guardian). Acercate y probá de nuevo.", LogLevel.Warning);
+                return null;
+            }
+
+            if (!await WalkNearAsync(npc.PositionX, npc.PositionY, 3.5))
+            {
+                _viewModel.AddLogMessage("🏦 No pude acercarme al vault keeper.", LogLevel.Warning);
+                return null;
+            }
+
+            await TalkToNpcAsync(npc);
+
+            if (!_characterState.IsVaultWindow)
+            {
+                _viewModel.AddLogMessage("🏦 El NPC no abrió el vault.", LogLevel.Warning);
+                return null;
+            }
+
+            _characterState.VaultLoaded = true;
+            return npc;
+        }
+
+        private async Task HandleVaultCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot open vault - not in game.", LogLevel.Warning); return; }
+            var opened = await OpenVaultAsync();
+            if (!(opened != null || (_characterState.StoreOpen && _characterState.IsVaultWindow)))
+            {
+                return;
+            }
+
+            var items = _characterState.VaultItems;
+            _viewModel.AddLogMessage($"🏦 Vault: {items.Count} items, {_characterState.VaultZen:N0} zen.", LogLevel.Information);
+            _logger.LogInformation("VAULT items={Count} zen={Zen}", items.Count, _characterState.VaultZen);
+            foreach (var kv in items.OrderBy(k => k.Key))
+            {
+                _viewModel.AddLogMessage($"  #{kv.Key}: {_characterState.GetItemName(kv.Value)}", LogLevel.Information);
+                _logger.LogInformation("VAULT slot={Slot} item={Item}", kv.Key, _characterState.GetItemName(kv.Value));
+            }
+        }
+
+        private async Task HandleDepositCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot deposit - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 1 || !byte.TryParse(args[0], out byte slot))
+            {
+                _viewModel.AddLogMessage("Usage: deposit <inventorySlot>   (abre el vault si hace falta)", LogLevel.Warning);
+                return;
+            }
+
+            if (!(await OpenVaultAsync() != null || (_characterState.StoreOpen && _characterState.IsVaultWindow)))
+            {
+                return;
+            }
+
+            var data = _characterState.GetInventoryItems().GetValueOrDefault(slot);
+            if (data == null) { _viewModel.AddLogMessage($"No item in inventory slot {slot}.", LogLevel.Warning); return; }
+
+            byte vaultSlot = FindFreeVaultSlot();
+            await MoveItemAsync(0, slot, data, 2, vaultSlot);
+            _viewModel.AddLogMessage($"🏦 Guardando {_characterState.GetItemName(data)} (slot {slot}) en el vault (slot {vaultSlot})...", LogLevel.Information);
+        }
+
+        private async Task HandleWithdrawCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot withdraw - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 1 || !byte.TryParse(args[0], out byte slot))
+            {
+                _viewModel.AddLogMessage("Usage: withdraw <vaultSlot>", LogLevel.Warning);
+                return;
+            }
+
+            if (!(await OpenVaultAsync() != null || (_characterState.StoreOpen && _characterState.IsVaultWindow)))
+            {
+                return;
+            }
+
+            var data = _characterState.VaultItems.GetValueOrDefault(slot);
+            if (data == null) { _viewModel.AddLogMessage($"No item in vault slot {slot}.", LogLevel.Warning); return; }
+
+            byte inventorySlot = FindFreeInventorySlot() ?? 12;
+            await MoveItemAsync(2, slot, data, 0, inventorySlot);
+            _viewModel.AddLogMessage($"🏦 Retirando {_characterState.GetItemName(data)} (vault slot {slot}) a inventario {inventorySlot}...", LogLevel.Information);
+        }
+
+        private async Task HandleChaosCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot open chaos machine - not in game.", LogLevel.Warning); return; }
+
+            if (args.Length == 0)
+            {
+                _viewModel.AddLogMessage("Uso: chaos               → abre la máquina del caos", LogLevel.Warning);
+                _viewModel.AddLogMessage("     chaos <tipo> confirm → ejecuta la mezcla (consume items)", LogLevel.Warning);
+                _viewModel.AddLogMessage("  Tipos: 1=Chaos Weapon, 3..5/+22/+23/+49/+50=subir nivel, 6=Fruit, 41=Jewel of Harmony", LogLevel.Warning);
+                return;
+            }
+
+            if (!_characterState.IsChaosMachineWindow)
+            {
+                var npc = FindNearestNpc(n => n.TypeNumber is 238 or 243, 150)
+                          ?? FindNearestNpc(n => NpcDatabase.IsNpc(n.TypeNumber), 150);
+                if (npc == null) { _viewModel.AddLogMessage("⚗️ No encontré la Chaos Machine (Chaos Goblin/Eo).", LogLevel.Warning); return; }
+                await WalkNearAsync(npc.PositionX, npc.PositionY, 3.5);
+                await TalkToNpcAsync(npc);
+            }
+
+            if (args.Length >= 2 && byte.TryParse(args[0], out byte mixType) && args[1].Equals("confirm", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!_characterState.IsChaosMachineWindow)
+                {
+                    _viewModel.AddLogMessage("⚗️ La Chaos Machine no está abierta.", LogLevel.Warning);
+                    return;
+                }
+
+                await _characterService.SendChaosMachineMixAsync(mixType);
+                _viewModel.AddLogMessage($"⚗️ Mezcla {mixType} enviada.", LogLevel.Information);
+                return;
+            }
+
+            _viewModel.AddLogMessage(_characterState.IsChaosMachineWindow
+                ? "⚗️ Chaos Machine abierta. Poné los items en la máquina y usá 'chaos <tipo> confirm'."
+                : "⚗️ No se pudo abrir la Chaos Machine.", LogLevel.Information);
+        }
+
+        private async Task HandleJewelMixCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot mix jewels - not in game.", LogLevel.Warning); return; }
+
+            if (!_characterState.IsLahapWindow)
+            {
+                var npc = FindNearestNpc(n => n.TypeNumber == 251, 150) // Lahap is not in Lorencia; try any NPC
+                          ?? FindNearestNpc(n => NpcDatabase.IsNpc(n.TypeNumber), 150);
+                if (npc != null)
+                {
+                    await WalkNearAsync(npc.PositionX, npc.PositionY, 3.5);
+                    await TalkToNpcAsync(npc);
+                }
+            }
+
+            if (!_characterState.IsLahapWindow)
+            {
+                _viewModel.AddLogMessage("💎 Lahap no está abierto. Acercate a Lahap (Noria) y hablá primero.", LogLevel.Warning);
+                return;
+            }
+
+            var types = new Dictionary<string, byte>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["bless"] = 0, ["soul"] = 1, ["life"] = 2, ["creation"] = 3,
+                ["guardian"] = 4, ["harmony"] = 5, ["chaos"] = 6,
+            };
+
+            if (args.Length == 2 && types.TryGetValue(args[0], out byte itemType) && byte.TryParse(args[1], out byte stack) && stack is 10 or 20 or 30)
+            {
+                byte stackCode = (byte)(stack == 10 ? 0 : stack == 20 ? 1 : 2);
+                await _characterService.SendLahapJewelMixAsync(0, itemType, stackCode, 0xFF);
+                _viewModel.AddLogMessage($"💎 Mezclando 10x{stack / 10} {args[0]}...", LogLevel.Information);
+            }
+            else if (args.Length == 2 && args[0].Equals("unmix", StringComparison.OrdinalIgnoreCase) && byte.TryParse(args[1], out byte sourceSlot))
+            {
+                await _characterService.SendLahapJewelMixAsync(1, 0, 0, sourceSlot);
+                _viewModel.AddLogMessage($"💎 Deshaciendo stack del slot {sourceSlot}...", LogLevel.Information);
+            }
+            else
+            {
+                _viewModel.AddLogMessage("Uso: jewelmix <bless|soul|life|creation|guardian|harmony|chaos> <10|20|30>", LogLevel.Warning);
+                _viewModel.AddLogMessage("     jewelmix unmix <slot>", LogLevel.Warning);
+            }
+        }
+
+        private async Task HandleEngageNearCommandAsync()
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot attack - not in game.", LogLevel.Warning); return; }
+            var target = FindNearestMonster(SelectedSkillId > 0 ? 8.0 : 3.0);
+            if (target == null) { _viewModel.AddLogMessage("No monster in range.", LogLevel.Information); return; }
+            await AttackTargetAsync(target);
+        }
+
+        private async Task HandleEngageCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot attack - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 1 || !ushort.TryParse(args[0], out ushort id))
+            {
+                _viewModel.AddLogMessage("Usage: engage <targetId>", LogLevel.Warning);
+                return;
+            }
+
+            var target = _scopeManager.GetScopeItems(ScopeObjectType.Npc)
+                .OfType<NpcScopeObject>()
+                .FirstOrDefault(n => n.Id == id || n.RawId == id);
+
+            if (target == null) { _viewModel.AddLogMessage($"Target {id} is not in scope.", LogLevel.Warning); return; }
+
+            string name = NpcDatabase.GetNpcName(target.TypeNumber);
+            double range = SelectedSkillId > 0 ? 5.0 : 1.8;
+            _viewModel.AddLogMessage($"🎯 Enganching {name} (id {target.Id:X4})...", LogLevel.Information);
+            await WalkNearAsync(target.PositionX, target.PositionY, range);
+
+            if (!IsInGame) return;
+            await AttackTargetAsync(target);
+        }
+
+        /// <summary>Attacks the target with the selected skill, or the basic hit when none is selected.</summary>
+        private async Task AttackTargetAsync(NpcScopeObject target)
+        {
+            byte direction = GetDirectionToward(target.PositionX, target.PositionY);
+            if (SelectedSkillId > 0)
+            {
+                await _characterService.SendTargetedSkillAsync(SelectedSkillId, target.Id);
+            }
+            else
+            {
+                await _characterService.SendHitRequestAsync(target.Id, 0, direction);
             }
         }
 
@@ -1037,9 +1607,38 @@ namespace MuOnlineConsole.Client
             if (!IsInGame) { _viewModel.AddLogMessage("Cannot move - not in game.", LogLevel.Warning); return; }
             if (_isWalking) { _viewModel.AddLogMessage("🚶 Already walking; ignoring click.", LogLevel.Debug); return; }
 
+            // 1) Item (or zen) under the click: walk next to it and pick it up.
+            var item = _scopeManager.GetScopeItems(ScopeObjectType.Item)
+                .OfType<ItemScopeObject>()
+                .Where(i => Math.Abs(i.PositionX - tileX) <= 1 && Math.Abs(i.PositionY - tileY) <= 1)
+                .OrderBy(i => DistanceTo(i.PositionX, i.PositionY))
+                .FirstOrDefault();
+
+            if (item != null)
+            {
+                _viewModel.AddLogMessage($"🖱️ Item {item.ItemDescription} en ({item.PositionX},{item.PositionY}); yendo a levantarlo.", LogLevel.Information);
+                await WalkNearAsync(item.PositionX, item.PositionY, 1.6);
+                await SendPickupRequestAsync(item.RawId);
+                return;
+            }
+
+            var money = _scopeManager.GetScopeItems(ScopeObjectType.Money)
+                .OfType<MoneyScopeObject>()
+                .Where(m => Math.Abs(m.PositionX - tileX) <= 1 && Math.Abs(m.PositionY - tileY) <= 1)
+                .OrderBy(m => DistanceTo(m.PositionX, m.PositionY))
+                .FirstOrDefault();
+
+            if (money != null)
+            {
+                await WalkNearAsync(money.PositionX, money.PositionY, 1.6);
+                await SendPickupRequestAsync(money.RawId);
+                return;
+            }
+
+            // 2) Monster under the click: walk into range and attack (skill if one is selected).
             var monster = _scopeManager.GetScopeItems(ScopeObjectType.Npc)
                 .OfType<NpcScopeObject>()
-                .Where(n => HuntableTypes.Contains(n.TypeNumber))
+                .Where(n => !NpcDatabase.IsNpc(n.TypeNumber))
                 .Where(n => n.PositionX != 0 || n.PositionY != 0)
                 .Where(n => Math.Abs(n.PositionX - tileX) <= 2 && Math.Abs(n.PositionY - tileY) <= 2)
                 .OrderBy(n => Math.Abs(n.PositionX - tileX) + Math.Abs(n.PositionY - tileY))
@@ -1047,12 +1646,24 @@ namespace MuOnlineConsole.Client
 
             if (monster != null)
             {
-                _viewModel.AddLogMessage($"🎯 Walking to monster at ({monster.PositionX},{monster.PositionY}) to attack.", LogLevel.Information);
-                await WalkPathAsync(monster.PositionX, monster.PositionY);
-                if (IsInGame)
-                {
-                    await _characterService.SendHitRequestAsync(monster.Id, 0, GetDirectionToward(monster.PositionX, monster.PositionY));
-                }
+                _viewModel.AddLogMessage($"🎯 {NpcDatabase.GetNpcName(monster.TypeNumber)} en ({monster.PositionX},{monster.PositionY}) — atacando.", LogLevel.Information);
+                await WalkNearAsync(monster.PositionX, monster.PositionY, SelectedSkillId > 0 ? 5.0 : 1.8);
+                if (IsInGame) await AttackTargetAsync(monster);
+                return;
+            }
+
+            // 3) NPC under the click: walk next to it and talk.
+            var npc = _scopeManager.GetScopeItems(ScopeObjectType.Npc)
+                .OfType<NpcScopeObject>()
+                .Where(n => NpcDatabase.IsNpc(n.TypeNumber))
+                .Where(n => Math.Abs(n.PositionX - tileX) <= 2 && Math.Abs(n.PositionY - tileY) <= 2)
+                .OrderBy(n => Math.Abs(n.PositionX - tileX) + Math.Abs(n.PositionY - tileY))
+                .FirstOrDefault();
+
+            if (npc != null)
+            {
+                await WalkNearAsync(npc.PositionX, npc.PositionY, 3.5);
+                await TalkToNpcAsync(npc);
                 return;
             }
 
@@ -1138,6 +1749,32 @@ namespace MuOnlineConsole.Client
                 if (!occupied.Contains(slot)) return slot;
             }
             return null;
+        }
+
+        private byte FindFreeVaultSlot()
+        {
+            var items = _characterState.VaultItems;
+            var occupied = new HashSet<int>();
+            foreach (var kv in items)
+            {
+                if (kv.Value == null) continue;
+                var (w, h) = ItemSizes.Get(kv.Value);
+                int col = kv.Key % 8;
+                int row = kv.Key / 8;
+                for (int dy = 0; dy < h; dy++)
+                {
+                    for (int dx = 0; dx < w; dx++)
+                    {
+                        occupied.Add((row + dy) * 8 + (col + dx));
+                    }
+                }
+            }
+
+            for (byte slot = 0; slot < 96; slot++)
+            {
+                if (!occupied.Contains(slot)) return slot;
+            }
+            return 0;
         }
 
         private byte? FindPotionSlot(bool mana)
@@ -1245,9 +1882,17 @@ namespace MuOnlineConsole.Client
             if (!IsInGame) { _viewModel.AddLogMessage("Cannot sell - not in game.", LogLevel.Warning); return; }
             if (args.Length != 1 || !byte.TryParse(args[0], out byte slot))
             {
-                _viewModel.AddLogMessage("Usage: sell <inventorySlot>", LogLevel.Warning);
+                _viewModel.AddLogMessage("Usage: sell <inventorySlot>   (abre la tienda sola si hace falta)", LogLevel.Warning);
                 return;
             }
+
+            var data = _characterState.GetInventoryItems().GetValueOrDefault(slot);
+            if (data == null) { _viewModel.AddLogMessage($"No item in inventory slot {slot}.", LogLevel.Warning); return; }
+
+            if (!await OpenShopAsync()) return;
+
+            string name = _characterState.GetItemName(data);
+            _viewModel.AddLogMessage($"💰 Vendiendo {name} (slot {slot})...", LogLevel.Information);
             await _characterService.SendSellItemToNpcAsync(slot);
         }
 
@@ -1497,10 +2142,12 @@ namespace MuOnlineConsole.Client
                             break;
                         }
 
-                        var target = FindNearestMonster(_attackRange);
+                        var target = _viewModel.HelperAttack
+                            ? FindNearestMonster(SelectedSkillId > 0 ? Math.Max(_attackRange, 5.0) : _attackRange)
+                            : null;
                         if (target != null)
                         {
-                            await _characterService.SendHitRequestAsync(target.Id, 0, GetDirectionToward(target.PositionX, target.PositionY));
+                            await AttackTargetAsync(target);
                             try { await Task.Delay(700, token); } catch (OperationCanceledException) { break; }
                             continue;
                         }
@@ -1508,27 +2155,30 @@ namespace MuOnlineConsole.Client
                         var far = FindNearestMonster(_chaseRange);
                         if (far != null)
                         {
-                            byte standardDir = GetDirectionToward(far.PositionX, far.PositionY);
-                            await _characterService.SendWalkRequestAsync(_characterState.PositionX, _characterState.PositionY, new[] { TranslateDirection(standardDir) });
+                            await WalkNearAsync(far.PositionX, far.PositionY, SelectedSkillId > 0 ? 4.5 : 1.8);
                         }
                         else if (_viewModel.HelperRoam)
                         {
-                            // Nothing in scope: roam to look for spawns, skipping walls when terrain is available.
+                            // Nothing in scope: roam to a random nearby walkable tile (paced A* walking).
                             var terrain = GetTerrain();
-                            byte dir = roamDirections[roamIndex % roamDirections.Length];
                             if (terrain != null)
                             {
-                                var (dx, dy) = DirectionOffsets[dir];
-                                int nx = _characterState.PositionX + dx;
-                                int ny = _characterState.PositionY + dy;
+                                var (dx, dy) = DirectionOffsets[roamDirections[roamIndex % roamDirections.Length]];
+                                int nx = _characterState.PositionX + (dx * 5);
+                                int ny = _characterState.PositionY + (dy * 5);
+                                roamIndex++;
+
                                 if (!terrain.IsWalkable(nx, ny))
                                 {
-                                    roamIndex++;
-                                    dir = roamDirections[roamIndex % roamDirections.Length];
+                                    nx = _characterState.PositionX + dx;
+                                    ny = _characterState.PositionY + dy;
+                                }
+
+                                if (terrain.IsWalkable(nx, ny))
+                                {
+                                    await WalkPathAsync((byte)nx, (byte)ny);
                                 }
                             }
-                            await _characterService.SendWalkRequestAsync(_characterState.PositionX, _characterState.PositionY, new[] { TranslateDirection(dir) });
-                            roamIndex++;
                         }
                     }
                     catch (OperationCanceledException) { break; }
@@ -1812,6 +2462,20 @@ namespace MuOnlineConsole.Client
             }
         }
 
+        /// <summary>
+        /// Seeds the static town NPC positions, so the client can walk to a merchant/vault keeper
+        /// even before it has been seen in the current scope.
+        /// </summary>
+        private void SeedKnownNpcPositions()
+        {
+            if (_characterState.MapId != 0) return; // Lorencia
+
+            _scopeManager.RememberNpcPosition(255, 123, 135); // Lumen the Barmaid (merchant)
+            _scopeManager.RememberNpcPosition(254, 118, 113); // Pasi the Mage (merchant)
+            _scopeManager.RememberNpcPosition(240, 146, 110); // Safety Guardian (vault keeper)
+            _scopeManager.RememberNpcPosition(371, 130, 126); // Leo the Helper
+        }
+
         public void SetInGameStatus(bool inGame)
         {
             bool changed = _characterState.IsInGame != inGame;
@@ -1821,6 +2485,7 @@ namespace MuOnlineConsole.Client
             {
                 if (inGame)
                 {
+                    SeedKnownNpcPositions();
                     _currentState = ClientConnectionState.InGame;
                     _viewModel.AddLogMessage("🟢 Character is now in-game. Enter commands in the input box.", LogLevel.Information);
                 }
