@@ -880,7 +880,8 @@ namespace MuOnlineConsole.GUI.Views
             }
 
             int tileX = Math.Clamp((int)Math.Floor(relX * 256), 0, 255);
-            int tileY = Math.Clamp((int)Math.Floor(relY * 256), 0, 255);
+            // Higher screen rows are lower game Y: the server's Y grows upwards.
+            int tileY = Math.Clamp(255 - (int)Math.Floor(relY * 256), 0, 255);
             double scale = vm.MapScale;
 
             _logger?.LogInformation("MAPCLICK point=({X:F1},{Y:F1}) scale={S:F2} -> tile=({TX},{TY})",

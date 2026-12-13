@@ -379,7 +379,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         }
 
         /// <summary>Player position in map pixels, for the camera.</summary>
-        public (double X, double Y) PlayerMapPoint => (_characterState.PositionX * MapScale, _characterState.PositionY * MapScale);
+        public (double X, double Y) PlayerMapPoint => (_characterState.PositionX * MapScale, (MaxMapCoordinate - _characterState.PositionY) * MapScale);
 
         /// <summary>Player tile, for the camera bounds check.</summary>
         public (int X, int Y) PlayerTile => (_characterState.PositionX, _characterState.PositionY);
@@ -1266,10 +1266,11 @@ namespace MuOnlineConsole.GUI.ViewModels
 
                 for (int y = 0; y < 256; y++)
                 {
-                    int row = y;
+                    // Server Y grows upwards; the image is north-up, so flip when painting.
+                    int row = MaxMapCoordinate - y;
                     for (int x = 0; x < 256; x++)
                     {
-                        if (!blocked[(row * 256) + x])
+                        if (!blocked[(y * 256) + x])
                         {
                             continue;
                         }
@@ -1621,7 +1622,7 @@ namespace MuOnlineConsole.GUI.ViewModels
             viewModel.ToolTipText = $"{toolTipBase} @ ({scopeObject.PositionX},{scopeObject.PositionY})";
 
             viewModel.MapX = scopeObject.PositionX * MapScale;
-            viewModel.MapY = scopeObject.PositionY * MapScale;
+            viewModel.MapY = (MaxMapCoordinate - scopeObject.PositionY) * MapScale;
 
             return viewModel;
         }
@@ -1877,7 +1878,7 @@ namespace MuOnlineConsole.GUI.ViewModels
             if (scale <= 0.01) return;
 
             int tileX = (int)Math.Round(pixelX / scale);
-            int tileY = (int)Math.Round(pixelY / scale);
+            int tileY = MaxMapCoordinate - (int)Math.Round(pixelY / scale);
             if (tileX < 0 || tileY < 0 || tileX > 255 || tileY > 255)
             {
                 _logger.LogDebug("Map click outside bounds: pixel=({X:F1},{Y:F1}) tile=({TX},{TY})", pixelX, pixelY, tileX, tileY);
@@ -1896,7 +1897,7 @@ namespace MuOnlineConsole.GUI.ViewModels
             if (scale <= 0.01) return;
 
             int tileX = (int)Math.Round(pixelX / scale);
-            int tileY = (int)Math.Round(pixelY / scale);
+            int tileY = MaxMapCoordinate - (int)Math.Round(pixelY / scale);
             if (tileX < 0 || tileY < 0 || tileX > 255 || tileY > 255) return;
 
             _ = _client.ProcessCommandAsync($"drop {slot} {tileX} {tileY}");

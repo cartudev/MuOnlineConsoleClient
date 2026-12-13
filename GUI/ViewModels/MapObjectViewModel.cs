@@ -66,7 +66,8 @@ namespace MuOnlineConsole.GUI.ViewModels
             OriginalY = y;
 
             double newMapX = x * scale;
-            double newMapY = y * scale; // game Y grows towards the south (north = smaller Y)
+            // The server's Y grows upwards (Y=149 is above Y=107), so a higher Y is drawn higher.
+            double newMapY = (MaxMapCoordinate - y) * scale;
 
             // Console.WriteLine($"[MapObj UpdatePosition] ID {Id:X4}: Input Pos=({x},{y}), Scale={scale:F2}. Calculated MapPos=({newMapX:F2},{newMapY:F2})");
 
@@ -94,7 +95,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         public void UpdateScale(double newScale)
         {
             double newMapX = OriginalX * newScale;
-            double newMapY = OriginalY * newScale;
+            double newMapY = (MaxMapCoordinate - OriginalY) * newScale;
 
             // Console.WriteLine($"[MapObj UpdateScale] ID {Id:X4}: OriginalPos=({OriginalX},{OriginalY}), NewScale={newScale:F2}. Calculated MapPos=({newMapX:F2},{newMapY:F2})");
 
