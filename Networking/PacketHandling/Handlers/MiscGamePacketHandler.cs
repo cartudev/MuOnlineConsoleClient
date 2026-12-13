@@ -35,7 +35,8 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
                 _logger.LogInformation("📜 NPC dialog opened: {Data}", Convert.ToHexString(packet.Span));
                 _client.ViewModel.AddLogMessage("📜 NPC dialog opened (quest/buff).", LogLevel.Information);
                 _client.ViewModel.OpenNpcDialog(_characterState.NpcWindowName ?? "NPC", "Diálogo del NPC",
-                    "Este NPC abrió un diálogo. Elegí una opción en el juego o cerrá esta ventana.");
+                    "Este NPC abrió un diálogo. Elegí una opción en el juego o cerrá esta ventana.",
+                    showSell: false, showBuy: false);
             }
             catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing OpenNpcDialog."); }
             return Task.CompletedTask;
@@ -73,7 +74,9 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
                         37 => "Mercado entre jugadores.",
                         _ => string.Empty,
                     };
-                    _client.ViewModel.OpenNpcDialog(npcName, kind, hint);
+                    // Only merchant windows trade: a vault stores, a chaos machine crafts, etc.
+                    bool isShop = window is 0 or 1;
+                    _client.ViewModel.OpenNpcDialog(npcName, kind, hint, showSell: isShop, showBuy: isShop);
 
                     var options = new List<(string Label, string Command)>();
                     if (window is 0 or 1)

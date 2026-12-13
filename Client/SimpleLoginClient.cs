@@ -44,7 +44,11 @@ namespace MuOnlineConsole.Client
         private DateTime _lastStuckRelogAt = DateTime.MinValue;
 
         // Collision cells learned at runtime (map objects like planters are not in the .att file).
-        private readonly Dictionary<int, HashSet<(int X, int Y)>> _learnedBlocked = new();
+        // The cache is scoped per game server and map: two servers can share a map id but not the map.
+        private readonly Dictionary<string, HashSet<(int X, int Y)>> _learnedBlocked = new();
+        private readonly object _collisionLock = new();
+        private string _gameServerHost = string.Empty;
+        private int _gameServerPort;
         private CancellationTokenSource? _farmCts;
         private CancellationTokenSource? _cancellationTokenSource;
         private bool _autoReconnect = true;
@@ -210,6 +214,9 @@ namespace MuOnlineConsole.Client
 
         public async void SwitchToGameServer(string host, int port)
         {
+            _gameServerHost = host;
+            _gameServerPort = port;
+            _logger.LogInformation("🧱 Learned collisions are stored per server ({Key}).", CurrentServerKey);
             if (_currentState != ClientConnectionState.RequestingConnectionInfo && _currentState != ClientConnectionState.ReceivedConnectionInfo)
             {
                 _viewModel.AddLogMessage($"⚠️ Received game server info {host}:{port} in unexpected state ({_currentState}). Ignoring.", LogLevel.Warning);
@@ -246,6 +253,7 @@ namespace MuOnlineConsole.Client
                     _currentState = ClientConnectionState.ConnectedToGameServer; // Ustaw stan Connected, czekaj na F1 00
                     _viewModel.UpdateConnectionState(_currentState);
                     _viewModel.AddLogMessage("✅ Connected to Game Server. Waiting for welcome packet...", LogLevel.Information);
+                    _viewModel.InvalidateTerrainOverlay(_characterState.MapId);
                     // NIE wywołuj SendLoginRequest tutaj
                 }
                 else
@@ -453,8 +461,28 @@ namespace MuOnlineConsole.Client
                 case "config": HandleConfigCommand(); break;
                 case "set": HandleSetCommand(args); break;
                 case "drop": await HandleDropCommandAsync(args); break;
+                case "block": HandleBlockCommand(args); break;
+                case "unblock": HandleUnblockCommand(args); break;
                 case "moveitem": await HandleMoveItemCommandAsync(args); break;
                 case "respawn": await _characterService.SendRespawnRequestAsync(); break;
+                case "closenpc": await _characterService.SendCloseNpcDialogAsync(); break;
+                case "mapcenter": _viewModel.CenterMapOnPlayer(); break;
+                case "mapzoom":
+                    if (args.Length == 1 && double.TryParse(args[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double zoomFactor))
+                    {
+                        _viewModel.ZoomMapBy(zoomFactor);
+                    }
+                    else _viewModel.AddLogMessage("Usage: mapzoom <factor>", LogLevel.Warning);
+                    break;
+                case "mappan":
+                    if (args.Length == 2 &&
+                        double.TryParse(args[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double panX) &&
+                        double.TryParse(args[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double panY))
+                    {
+                        _viewModel.PanMap(panX, panY);
+                    }
+                    else _viewModel.AddLogMessage("Usage: mappan <dx> <dy>", LogLevel.Warning);
+                    break;
                 case "stop":
                 case "cancel":
                     CancelAllActions();
@@ -589,65 +617,193 @@ namespace MuOnlineConsole.Client
         private TerrainMap? _terrain;
         private int _terrainMapId = -1;
 
-        private static string LearnedCollisionPath(int mapId)
+        /// <summary>
+        /// Key that identifies the game server. Learned object collisions belong to a server, so the
+        /// same map id on another server starts from a clean slate.
+        /// </summary>
+        private string CurrentServerKey
+        {
+            get
+            {
+                string raw = string.IsNullOrWhiteSpace(_gameServerHost)
+                    ? $"{_settings.ConnectServerHost}_{_settings.ConnectServerPort}"
+                    : $"{_gameServerHost}_{_gameServerPort}";
+
+                var sb = new System.Text.StringBuilder(raw.Length);
+                foreach (char c in raw)
+                {
+                    sb.Append(char.IsLetterOrDigit(c) ? char.ToLowerInvariant(c) : '_');
+                }
+
+                return sb.ToString();
+            }
+        }
+
+        private static string CollisionDirectory()
         {
             string dir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "MuOnlineConsole");
             Directory.CreateDirectory(dir);
-            return Path.Combine(dir, $"collisions_{mapId}.txt");
+            return dir;
         }
 
-        private HashSet<(int X, int Y)> GetOrLoadLearnedCollisions(int mapId)
-        {
-            if (_learnedBlocked.TryGetValue(mapId, out var cached)) return cached;
+        private string LearnedCollisionPath(int mapId)
+            => Path.Combine(CollisionDirectory(), $"collisions_{CurrentServerKey}_{mapId}.txt");
 
-            var set = new HashSet<(int X, int Y)>();
+        /// <summary>Copies the old per-map file (before per-server scoping) into this server's file.</summary>
+        private void TryMigrateLegacyCollisions(int mapId, HashSet<(int X, int Y)> set)
+        {
             try
             {
-                string path = LearnedCollisionPath(mapId);
-                if (File.Exists(path))
+                string legacy = Path.Combine(CollisionDirectory(), $"collisions_{mapId}.txt");
+                if (!File.Exists(legacy)) return;
+
+                foreach (var line in File.ReadAllLines(legacy))
                 {
-                    foreach (var line in File.ReadAllLines(path))
+                    var parts = line.Split(',');
+                    if (parts.Length == 2 && int.TryParse(parts[0], out int x) && int.TryParse(parts[1], out int y))
                     {
-                        var parts = line.Split(',');
-                        if (parts.Length == 2 && int.TryParse(parts[0], out int x) && int.TryParse(parts[1], out int y))
-                        {
-                            set.Add((x, y));
-                        }
+                        set.Add((x, y));
                     }
+                }
+
+                if (set.Count > 0)
+                {
+                    File.WriteAllLines(LearnedCollisionPath(mapId), set.Select(c => $"{c.X},{c.Y}"));
+                    _logger.LogInformation("🧱 Migrated {Count} legacy collision cells to server {Server} map {Map}.",
+                        set.Count, CurrentServerKey, mapId);
                 }
             }
             catch
             {
-                // ignore a broken cache
+                // migration is best effort
             }
-
-            _learnedBlocked[mapId] = set;
-            return set;
         }
 
-        /// <summary>Collision cells learned for a map (used to draw them on the map overlay).</summary>
+        private HashSet<(int X, int Y)> GetOrLoadLearnedCollisions(int mapId)
+        {
+            lock (_collisionLock)
+            {
+                string key = $"{CurrentServerKey}|{mapId}";
+                if (_learnedBlocked.TryGetValue(key, out var cached)) return cached;
+
+                var set = new HashSet<(int X, int Y)>();
+                bool loadedPerServer = false;
+                try
+                {
+                    string path = LearnedCollisionPath(mapId);
+                    if (File.Exists(path))
+                    {
+                        loadedPerServer = true;
+                        foreach (var line in File.ReadAllLines(path))
+                        {
+                            var parts = line.Split(',');
+                            if (parts.Length == 2 && int.TryParse(parts[0], out int x) && int.TryParse(parts[1], out int y))
+                            {
+                                set.Add((x, y));
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // ignore a broken cache
+                }
+
+                if (!loadedPerServer)
+                {
+                    TryMigrateLegacyCollisions(mapId, set);
+                }
+
+                _learnedBlocked[key] = set;
+                return set;
+            }
+        }
+
+        /// <summary>Collision cells learned for a map on the current server.</summary>
         public IReadOnlyCollection<(int X, int Y)> GetLearnedCollisions(int mapId)
-            => GetOrLoadLearnedCollisions(mapId).ToList();
+        {
+            lock (_collisionLock)
+            {
+                return GetOrLoadLearnedCollisions(mapId).ToList();
+            }
+        }
 
         private void LearnCollision(int mapId, int x, int y)
         {
-            var set = GetOrLoadLearnedCollisions(mapId);
-            if (!set.Add((x, y))) return;
-
-            try
+            bool added;
+            lock (_collisionLock)
             {
-                File.AppendAllText(LearnedCollisionPath(mapId), $"{x},{y}{Environment.NewLine}");
-            }
-            catch
-            {
-                // ignore write errors
+                var set = GetOrLoadLearnedCollisions(mapId);
+                added = set.Add((x, y));
+                if (added)
+                {
+                    try
+                    {
+                        File.AppendAllText(LearnedCollisionPath(mapId), $"{x},{y}{Environment.NewLine}");
+                    }
+                    catch
+                    {
+                        // ignore write errors
+                    }
+                }
             }
 
-            _logger.LogInformation("🧱 Learned collision at ({X},{Y}) on map {Map}", x, y, mapId);
+            if (!added) return;
+
+            _logger.LogInformation("🧱 Learned collision at ({X},{Y}) on map {Map} ({Server})", x, y, mapId, CurrentServerKey);
             _viewModel.AddLogMessage($"🧱 Colisión aprendida en ({x},{y}).", LogLevel.Debug);
             _viewModel.InvalidateTerrainOverlay(mapId);
+        }
+
+        private void ForgetCollision(int mapId, int x, int y)
+        {
+            bool removed;
+            lock (_collisionLock)
+            {
+                var set = GetOrLoadLearnedCollisions(mapId);
+                removed = set.Remove((x, y));
+                if (removed)
+                {
+                    try
+                    {
+                        File.WriteAllLines(LearnedCollisionPath(mapId), set.Select(c => $"{c.X},{c.Y}"));
+                    }
+                    catch
+                    {
+                        // ignore write errors
+                    }
+                }
+            }
+
+            if (!removed) return;
+
+            _logger.LogInformation("🧱 Unblocked cell ({X},{Y}) on map {Map} ({Server})", x, y, mapId, CurrentServerKey);
+            _viewModel.AddLogMessage($"🧱 Celda ({x},{y}) desbloqueada.", LogLevel.Debug);
+            _viewModel.InvalidateTerrainOverlay(mapId);
+        }
+
+        private void HandleBlockCommand(string[] args)
+        {
+            if (args.Length != 2 || !byte.TryParse(args[0], out byte bx) || !byte.TryParse(args[1], out byte by))
+            {
+                _viewModel.AddLogMessage("Usage: block <X> <Y>", LogLevel.Warning);
+                return;
+            }
+
+            LearnCollision(_characterState.MapId, bx, by);
+        }
+
+        private void HandleUnblockCommand(string[] args)
+        {
+            if (args.Length != 2 || !byte.TryParse(args[0], out byte bx) || !byte.TryParse(args[1], out byte by))
+            {
+                _viewModel.AddLogMessage("Usage: unblock <X> <Y>", LogLevel.Warning);
+                return;
+            }
+
+            ForgetCollision(_characterState.MapId, bx, by);
         }
 
         private TerrainMap? GetTerrain()
@@ -679,7 +835,9 @@ namespace MuOnlineConsole.Client
         /// </summary>
         private async Task<bool> WaitForWalkResultAsync(int startX, int startY, int expectedX, int expectedY, int chunk)
         {
-            var deadline = DateTime.UtcNow.AddMilliseconds(4000 + (chunk * 1000));
+            // A single step either lands quickly or is rejected/blocked: waiting the old 4-5 s per
+            // attempt made collision learning crawl. 1.8 s is still generous for a remote server.
+            var deadline = DateTime.UtcNow.AddMilliseconds(chunk <= 1 ? 1800 : 4000 + (chunk * 1000));
             var lastChange = DateTime.UtcNow;
             int lastX = _characterState.PositionX;
             int lastY = _characterState.PositionY;
@@ -748,7 +906,8 @@ namespace MuOnlineConsole.Client
                     if (blockedCells.Contains((nx, ny))) continue;
                     if (blockedMoves.Contains((current.X, current.Y, direction))) continue;
                     if (dx != 0 && dy != 0 &&
-                        (!terrain.IsWalkable(current.X + dx, current.Y) || !terrain.IsWalkable(current.X, current.Y + dy))) continue;
+                        (!terrain.IsWalkable(current.X + dx, current.Y) || !terrain.IsWalkable(current.X, current.Y + dy) ||
+                         blockedCells.Contains((current.X + dx, current.Y)) || blockedCells.Contains((current.X, current.Y + dy)))) continue;
                     if (!visited.Add((nx, ny))) continue;
                     queue.Enqueue((nx, ny));
                 }
@@ -800,7 +959,7 @@ namespace MuOnlineConsole.Client
                 }
             }
 
-            foreach (var learned in GetOrLoadLearnedCollisions(_characterState.MapId))
+            foreach (var learned in GetLearnedCollisions(_characterState.MapId))
             {
                 blockedCells.Add(learned);
             }
@@ -890,12 +1049,20 @@ namespace MuOnlineConsole.Client
 
                     bool moved = await WaitForWalkResultAsync(startX, startY, expectedX, expectedY, chunk);
 
-                    // Pace the next step: sending them at network speed makes the server's walk speed
-                    // validation drop packets (the character looks stuck even though the tile is free).
-                    var elapsed = (int)(DateTime.UtcNow - sentAt).TotalMilliseconds;
-                    if (elapsed < stepPacingMs)
+                    if (!moved)
                     {
-                        await Task.Delay(stepPacingMs - elapsed);
+                        // One silent rejection can be the server's speed check dropping the packet.
+                        // Confirm with a single quick retry before declaring the cell blocked.
+                        if (_characterState.PositionX != startX || _characterState.PositionY != startY)
+                        {
+                            moved = true;
+                        }
+                        else if (!_cancelMovement)
+                        {
+                            await Task.Delay(120);
+                            await _characterService.SendWalkRequestAsync((byte)startX, (byte)startY, directions);
+                            moved = await WaitForWalkResultAsync(startX, startY, expectedX, expectedY, chunk);
+                        }
                     }
 
                     if (!moved)
@@ -904,9 +1071,10 @@ namespace MuOnlineConsole.Client
                         var destination = (X: startX + dx, Y: startY + dy);
                         failures[destination] = failures.GetValueOrDefault(destination) + 1;
                         blockedMoves.Add((startX, startY, path[0]));
-                        if (failures[destination] >= 2)
+
+                        // Confirmed twice: remember the cell right away (and paint it).
+                        if (blockedCells.Add(destination))
                         {
-                            blockedCells.Add(destination);
                             LearnCollision(_characterState.MapId, destination.X, destination.Y);
                         }
 
@@ -914,7 +1082,7 @@ namespace MuOnlineConsole.Client
                             startX, startY, path[0], failures[destination]);
 
                         // Give the server a moment; retrying immediately keeps the walk queue desynchronized.
-                        await Task.Delay(700);
+                        await Task.Delay(250);
                         consecutiveFailures++;
 
                         if (consecutiveFailures >= 2)
@@ -963,6 +1131,14 @@ namespace MuOnlineConsole.Client
                     else
                     {
                         consecutiveFailures = 0;
+
+                        // Pace the next step: sending them at network speed makes the server's walk
+                        // speed validation drop packets (the character looks stuck on a free tile).
+                        var elapsed = (int)(DateTime.UtcNow - sentAt).TotalMilliseconds;
+                        if (elapsed < stepPacingMs)
+                        {
+                            await Task.Delay(stepPacingMs - elapsed);
+                        }
                     }
                 }
             }
@@ -2373,13 +2549,16 @@ namespace MuOnlineConsole.Client
 
         private byte GetDirectionToward(byte targetX, byte targetY)
         {
-            int dx = targetX - _characterState.PositionX;
-            int dy = targetY - _characterState.PositionY;
+            int dx = Math.Sign(targetX - _characterState.PositionX);
+            int dy = Math.Sign(targetY - _characterState.PositionY);
             if (dx == 0 && dy == 0) return 0;
-            double angle = Math.Atan2(dy, dx) * 180.0 / Math.PI;
-            int sector = (int)Math.Round(angle / 45.0);
-            sector %= 8; if (sector < 0) sector += 8;
-            return (byte)((sector + 4) % 8);
+
+            for (byte d = 0; d < DirectionOffsets.Length; d++)
+            {
+                if (DirectionOffsets[d] == (dx, dy)) return d;
+            }
+
+            return 0;
         }
 
         private void StartFarm()

@@ -526,30 +526,52 @@
                                         </Border>
                                         </LayoutTransformControl>
 
-                                        <TextBlock Text="{Binding VaultSummary}" FontWeight="SemiBold" Foreground="{StaticResource ThemeAccentBrush}" Margin="0,8,0,0"/>
-                                        <ItemsControl ItemsSource="{Binding VaultSlots}">
-                                            <ItemsControl.ItemsPanel>
-                                                <ItemsPanelTemplate>
-                                                    <WrapPanel Orientation="Horizontal"/>
-                                                </ItemsPanelTemplate>
-                                            </ItemsControl.ItemsPanel>
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate DataType="vm:VaultItemViewModel">
-                                                    <Border Width="150" Height="46" Margin="2" CornerRadius="4" Background="#20FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1">
-                                                        <Grid ColumnDefinitions="40,*,Auto">
-                                                            <Image Grid.Column="0" Source="{Binding Icon}" Width="30" Height="30" Stretch="Uniform" Margin="4"/>
-                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="0">
-                                                                <TextBlock Text="{Binding Display}" FontSize="10" TextWrapping="Wrap" Foreground="{StaticResource ThemeLightBrush}"/>
-                                                                <TextBlock Text="{Binding Slot, StringFormat='slot {0}'}" FontSize="9" Foreground="#99FFFFFF"/>
-                                                            </StackPanel>
-                                                            <Button Grid.Column="2" Content="↑" FontSize="12" Padding="6,2" Margin="2"
-                                                                    Tag="{Binding Slot}" Click="OnWithdrawVaultClick"
-                                                                    ToolTip.Tip="Retirar del vault"/>
-                                                        </Grid>
-                                                    </Border>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
+                                        <TextBlock Text="{Binding VaultSummary}" FontWeight="SemiBold" Foreground="{StaticResource ThemeAccentBrush}" Margin="0,8,0,4"/>
+                                        <LayoutTransformControl x:Name="VaultZoomHost" HorizontalAlignment="Left" VerticalAlignment="Top">
+                                            <LayoutTransformControl.LayoutTransform>
+                                                <ScaleTransform ScaleX="{Binding InventoryScale}" ScaleY="{Binding InventoryScale}"/>
+                                            </LayoutTransformControl.LayoutTransform>
+                                            <Border Width="{Binding VaultGridWidth}" Height="{Binding VaultGridHeight}"
+                                                    Background="#0AFFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="4">
+                                                <Canvas x:Name="VaultCanvas"
+                                                        Width="{Binding VaultGridWidth}"
+                                                        Height="{Binding VaultGridHeight}"
+                                                        Background="{Binding InventoryGridBrush}">
+                                                    <ItemsControl ItemsSource="{Binding VaultSlots}"
+                                                                  Width="{Binding VaultGridWidth}"
+                                                                  Height="{Binding VaultGridHeight}">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate><Canvas/></ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.Styles>
+                                                            <Style Selector="ItemsControl > ContentPresenter">
+                                                                <Setter Property="Canvas.Left" Value="{Binding X}"/>
+                                                                <Setter Property="Canvas.Top" Value="{Binding Y}"/>
+                                                            </Style>
+                                                        </ItemsControl.Styles>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate DataType="vm:VaultItemViewModel">
+                                                                <Border Width="{Binding Width}" Height="{Binding Height}"
+                                                                        Margin="2"
+                                                                        PointerPressed="OnVaultItemPointerPressed"
+                                                                        Background="#332B5270"
+                                                                        BorderBrush="#664FA3FF"
+                                                                        BorderThickness="1"
+                                                                        CornerRadius="4"
+                                                                        ToolTip.Tip="{Binding ToolTip}">
+                                                                    <Grid>
+                                                                        <Image Source="{Binding Icon}" Margin="3" Stretch="Uniform" IsHitTestVisible="False" Opacity="0.95"/>
+                                                                        <Border VerticalAlignment="Bottom" Background="#B3000000" CornerRadius="0,0,4,4" IsHitTestVisible="False">
+                                                                            <TextBlock Text="{Binding Name}" FontSize="8" TextAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource ThemeLightBrush}" Margin="2,1"/>
+                                                                        </Border>
+                                                                    </Grid>
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </Canvas>
+                                            </Border>
+                                        </LayoutTransformControl>
                                     </StackPanel>
                                 </ScrollViewer>
                             </Border>
@@ -833,7 +855,11 @@
                                 </Border.Background>
                             </Border>
                             
-                            <ScrollViewer x:Name="MapViewport" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                            <ScrollViewer x:Name="MapViewport"
+                                          HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center">
                                 <Border BorderBrush="{StaticResource ThemeAccentBrush}" 
                                         BorderThickness="2" 
                                         CornerRadius="4"
@@ -847,7 +873,6 @@
                                                Source="avares://MuOnlineConsole/Assets/Maps/Lorencia.webp"
                                                Width="{Binding MapWidth}"
                                                Height="{Binding MapHeight}"
-                                               Margin="{Binding CanvasMargin}"
                                                Stretch="Fill"
                                                Opacity="0.9"
                                                IsHitTestVisible="False"/>
@@ -857,7 +882,6 @@
                                                IsVisible="{Binding ShowWalls}"
                                                Width="{Binding MapWidth}"
                                                Height="{Binding MapHeight}"
-                                               Margin="{Binding CanvasMargin}"
                                                Stretch="Fill"
                                                RenderOptions.BitmapInterpolationMode="None"
                                                Opacity="0.65"
@@ -866,7 +890,6 @@
                                         <!-- Map Grid Lines: one line per tile -->
                                         <Canvas Width="{Binding MapWidth}"
                                                 Height="{Binding MapHeight}"
-                                                Margin="{Binding CanvasMargin}"
                                                 Background="{Binding MapGridBrush}"
                                                 IsHitTestVisible="False"/>
                                         
@@ -875,8 +898,7 @@
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate>
                                                     <Canvas Width="{Binding MapWidth}"
-                                                            Height="{Binding MapHeight}"
-                                                            Margin="{Binding CanvasMargin}"/>
+                                                            Height="{Binding MapHeight}"/>
                                                 </ItemsPanelTemplate>
                                             </ItemsControl.ItemsPanel>
 
@@ -1525,8 +1547,9 @@
                     </ItemsControl>
 
                     <TextBlock Text="Vender (tu inventario)" FontWeight="Bold" FontSize="12"
+                               IsVisible="{Binding ShowNpcSellSection}"
                                Foreground="{StaticResource ThemeAccentBrush}" Margin="0,6,0,0"/>
-                    <ItemsControl ItemsSource="{Binding NpcSellItems}">
+                    <ItemsControl ItemsSource="{Binding NpcSellItems}" IsVisible="{Binding ShowNpcSellSection}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="vm:NpcStoreItemViewModel">
                                 <Border Background="#14FFFFFF" CornerRadius="6" Padding="8" Margin="0,2">
@@ -1547,8 +1570,9 @@
                     </ItemsControl>
 
                     <TextBlock Text="Comprar (vendedor)" FontWeight="Bold" FontSize="12"
+                               IsVisible="{Binding ShowNpcBuySection}"
                                Foreground="{StaticResource ThemeAccentBrush}" Margin="0,6,0,0"/>
-                    <ItemsControl ItemsSource="{Binding NpcDialogItems}">
+                    <ItemsControl ItemsSource="{Binding NpcDialogItems}" IsVisible="{Binding ShowNpcBuySection}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="vm:NpcStoreItemViewModel">
                                 <Border Background="#18FFFFFF" CornerRadius="6" Padding="8" Margin="0,2">

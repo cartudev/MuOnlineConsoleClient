@@ -66,13 +66,19 @@ namespace MuOnlineConsole.GUI.ViewModels
         public string Position => $"({X},{Y})  d={Distance:0.0}  id {Id}";
     }
 
-    /// <summary>Item stored in the vault (warehouse).</summary>
+    /// <summary>Item stored in the vault (warehouse), rendered on an inventory-like grid.</summary>
     public sealed class VaultItemViewModel
     {
         public byte Slot { get; init; }
         public string Name { get; init; } = string.Empty;
         public Bitmap? Icon { get; init; }
         public string Display => string.IsNullOrEmpty(Name) ? "-" : Name;
+
+        public double X => (Slot % 8) * MainWindowViewModel.InventoryCellSize;
+        public double Y => (Slot / 8) * MainWindowViewModel.InventoryCellSize;
+        public double Width => MainWindowViewModel.InventoryCellSize - 4;
+        public double Height => MainWindowViewModel.InventoryCellSize - 4;
+        public string ToolTip => $"{Name}\nSlot {Slot}\nClick: retirar al inventario";
     }
 
     /// <summary>Store item shown in the NPC popup.</summary>
@@ -126,6 +132,8 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty] private ObservableCollection<NpcStoreItemViewModel> _npcSellItems = new();
         [ObservableProperty] private ObservableCollection<NpcOptionViewModel> _npcDialogOptions = new();
 
+        [ObservableProperty] private bool _showNpcSellSection = true;
+        [ObservableProperty] private bool _showNpcBuySection = true;
         [ObservableProperty] private bool _hasVaultItems;
         [ObservableProperty] private string _vaultSummary = "Vault: cerrado";
         [ObservableProperty] private ObservableCollection<SkillOptionViewModel> _skillOptions = new();
@@ -323,13 +331,62 @@ namespace MuOnlineConsole.GUI.ViewModels
         // Event for requesting UI scroll
         public event EventHandler? ScrollToLogEndRequested;
 
-        // Property for Canvas margin
-        [ObservableProperty]
-        private Thickness _canvasMargin = new Thickness(0);
+        /// <summary>
+        /// Raised when the map view should re-center on the player (pixel coordinates inside the map).
+        /// The view decides whether to follow, because panning is owned by the ScrollViewer.
+        /// </summary>
+        public event EventHandler<(double X, double Y)>? MapCenterRequested;
 
-        // Properties for Canvas size
-        public double MapWidth => 255 * MapScale;
-        public double MapHeight => 255 * MapScale;
+        /// <summary>Raised to pan the map view by a pixel delta (keyboard/programmatic panning).</summary>
+        public event EventHandler<(double Dx, double Dy)>? MapPanRequested;
+
+        public void PanMap(double dx, double dy)
+        {
+            if (!Dispatcher.UIThread.CheckAccess())
+            {
+                Dispatcher.UIThread.Post(() => PanMap(dx, dy));
+                return;
+            }
+
+            FollowMapPlayer = false;
+            MapPanRequested?.Invoke(this, (dx, dy));
+        }
+
+        /// <summary>Centers the map on the player and resumes following.</summary>
+        public void CenterMapOnPlayer()
+        {
+            if (!Dispatcher.UIThread.CheckAccess())
+            {
+                Dispatcher.UIThread.Post(CenterMapOnPlayer);
+                return;
+            }
+
+            FollowMapPlayer = true;
+            RaiseMapCenterRequested();
+        }
+
+        /// <summary>When true the map keeps the player centered; manual scrolling turns it off.</summary>
+        private bool _followMapPlayer = true;
+        public bool FollowMapPlayer
+        {
+            get => _followMapPlayer;
+            set
+            {
+                if (_followMapPlayer == value) return;
+                _followMapPlayer = value;
+                OnPropertyChanged();
+            }
+        }
+
+        /// <summary>Player position in map pixels, for the camera.</summary>
+        public (double X, double Y) PlayerMapPoint => (_characterState.PositionX * MapScale, _characterState.PositionY * MapScale);
+
+        /// <summary>Player tile, for the camera bounds check.</summary>
+        public (int X, int Y) PlayerTile => (_characterState.PositionX, _characterState.PositionY);
+
+        // Properties for Canvas size (the map grid is 256x256 cells, 0..255)
+        public double MapWidth => 256 * MapScale;
+        public double MapHeight => 256 * MapScale;
 
         private const byte MaxMapCoordinate = 255;
 
@@ -867,6 +924,10 @@ namespace MuOnlineConsole.GUI.ViewModels
         public double InventoryGridWidth => 8 * InventoryCellSize;
         public double InventoryGridHeight => (8 + _characterState.InventoryExpansionState) * InventoryCellSize;
 
+        /// <summary>Warehouse grid: 8 columns by 15 rows (Season 6 storage).</summary>
+        public double VaultGridWidth => 8 * InventoryCellSize;
+        public double VaultGridHeight => 15 * InventoryCellSize;
+
         private void BuildInventoryGrid()
         {
             InventorySlots.Clear();
@@ -975,8 +1036,11 @@ namespace MuOnlineConsole.GUI.ViewModels
             NpcDialogOptions.Clear();
         }
 
-        /// <summary>Opens the NPC popup (shop, vault, chaos machine, dialog, ...).</summary>
-        public void OpenNpcDialog(string title, string subtitle, string hint)
+        /// <summary>
+        /// Opens the NPC popup. A vault (or a chaos/quest dialog) has nothing to sell or buy, so the
+        /// shop sections are hidden instead of showing a misleading "Vender (tu inventario)" list.
+        /// </summary>
+        public void OpenNpcDialog(string title, string subtitle, string hint, bool showSell = true, bool showBuy = true)
         {
             Dispatcher.UIThread.InvokeAsync(() =>
             {
@@ -985,7 +1049,10 @@ namespace MuOnlineConsole.GUI.ViewModels
                 NpcDialogHint = hint;
                 NpcDialogItems.Clear();
                 NpcDialogOptions.Clear();
-                BuildNpcSellList();
+                ShowNpcSellSection = showSell;
+                ShowNpcBuySection = showBuy;
+                if (showSell) BuildNpcSellList();
+                else NpcSellItems.Clear();
                 IsNpcDialogOpen = true;
             });
         }
@@ -1121,12 +1188,88 @@ namespace MuOnlineConsole.GUI.ViewModels
 
                 var learned = _client?.GetLearnedCollisions(mapId)?.ToHashSet() ?? new HashSet<(int X, int Y)>();
 
+                // Effective walls: terrain + learned object collisions.
+                var blocked = new bool[256 * 256];
+                for (int y = 0; y < 256; y++)
+                {
+                    for (int x = 0; x < 256; x++)
+                    {
+                        blocked[(y * 256) + x] = !terrain.IsWalkable(x, y) || learned.Contains((x, y));
+                    }
+                }
+
+                // Close small pockets fully surrounded by walls relative to the player (e.g. the
+                // gaps that remain inside a market stall or a planter). Big disconnected regions
+                // are left alone so the overlay doesn't paint whole buildings.
+                var reachable = new bool[256 * 256];
+                var queue = new Queue<int>();
+                int seedX = _characterState.PositionX;
+                int seedY = _characterState.PositionY;
+                int seed = (seedY * 256) + seedX;
+                if (seed >= 0 && seed < blocked.Length && !blocked[seed])
+                {
+                    reachable[seed] = true;
+                    queue.Enqueue(seed);
+                }
+
+                while (queue.Count > 0)
+                {
+                    int cell = queue.Dequeue();
+                    int cx = cell % 256;
+                    int cy = cell / 256;
+                    foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                    {
+                        int nx = cx + dx;
+                        int ny = cy + dy;
+                        if (nx < 0 || ny < 0 || nx >= 256 || ny >= 256) continue;
+                        int n = (ny * 256) + nx;
+                        if (blocked[n] || reachable[n]) continue;
+                        reachable[n] = true;
+                        queue.Enqueue(n);
+                    }
+                }
+
+                // Flood fill the unreachable walkable cells into components; only small ones are
+                // objectively "inside" an obstacle (closing the gaps seen under stalls).
+                var visitedHole = new bool[256 * 256];
+                for (int cell = 0; cell < blocked.Length; cell++)
+                {
+                    if (blocked[cell] || reachable[cell] || visitedHole[cell]) continue;
+
+                    var hole = new List<int>();
+                    var holeQueue = new Queue<int>();
+                    holeQueue.Enqueue(cell);
+                    visitedHole[cell] = true;
+                    while (holeQueue.Count > 0 && hole.Count <= 128)
+                    {
+                        int c = holeQueue.Dequeue();
+                        hole.Add(c);
+                        int cx = c % 256;
+                        int cy = c / 256;
+                        foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                        {
+                            int nx = cx + dx;
+                            int ny = cy + dy;
+                            if (nx < 0 || ny < 0 || nx >= 256 || ny >= 256) continue;
+                            int n = (ny * 256) + nx;
+                            if (blocked[n] || reachable[n] || visitedHole[n]) continue;
+                            visitedHole[n] = true;
+                            holeQueue.Enqueue(n);
+                        }
+                    }
+
+                    if (hole.Count <= 128)
+                    {
+                        foreach (int c in hole) blocked[c] = true;
+                    }
+                }
+
                 for (int y = 0; y < 256; y++)
                 {
                     int row = y;
                     for (int x = 0; x < 256; x++)
                     {
-                        if (terrain.IsWalkable(x, y) && !learned.Contains((x, y)))
+                        if (!blocked[(row * 256) + x])
                         {
                             continue;
                         }
@@ -1214,7 +1357,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                 if (_mapObjectDictionary.TryGetValue(scopeObject.Id, out var existingMapObject))
                 {
                     existingMapObject.UpdatePosition(scopeObject.PositionX, scopeObject.PositionY, MapScale);
-                    if (isSelf) CalculateCanvasMargin();
+                    if (isSelf) RaiseMapCenterRequested();
                 }
                 else
                 {
@@ -1225,7 +1368,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                         if (_mapObjectDictionary.TryAdd(scopeObject.Id, newMapObject))
                         {
                             MapObjects.Add(newMapObject);
-                            if (isSelf) CalculateCanvasMargin();
+                            if (isSelf) RaiseMapCenterRequested();
                         }
                         else
                         {
@@ -1253,7 +1396,6 @@ namespace MuOnlineConsole.GUI.ViewModels
             _mapGridBrush = BuildMapGridBrush(newValue);
             OnPropertyChanged(nameof(MapGridBrush));
             UpdateAllMapObjectScales();
-            CalculateCanvasMargin();
         }
 
         private IBrush _mapGridBrush = BuildMapGridBrush(2.1);
@@ -1303,7 +1445,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                 _currentMapContainerSize = newSize;
                 if (UserZoomedMap)
                 {
-                    CalculateCanvasMargin();
+                    RaiseMapCenterRequested();
                 }
                 else
                 {
@@ -1317,7 +1459,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         /// </summary>
         private void RecalculateScaleOnly()
         {
-            const double mapSizeInTiles = 255.0;
+            const double mapSizeInTiles = 256.0;
             if (_currentMapContainerSize.Width <= 1 || _currentMapContainerSize.Height <= 1 || mapSizeInTiles <= 0) { return; }
             double scaleX = _currentMapContainerSize.Width / mapSizeInTiles;
             double scaleY = _currentMapContainerSize.Height / mapSizeInTiles;
@@ -1327,69 +1469,14 @@ namespace MuOnlineConsole.GUI.ViewModels
         }
 
         /// <summary>
-        /// Calculates the canvas margin to keep the player centered on the map.
+        /// Asks the view to center the map on the player. The view ignores it while the user is
+        /// panning, unless the player left the visible area.
         /// </summary>
-        private Thickness _targetCanvasMargin = new Thickness(0);
-        private DispatcherTimer? _marginTimer;
-
-        private void CalculateCanvasMargin()
+        private void RaiseMapCenterRequested()
         {
-            if (_mapObjectDictionary.TryGetValue(_characterState.Id, out var playerObject) && _currentMapContainerSize != default(Size) && _currentMapContainerSize.Width > 0 && _currentMapContainerSize.Height > 0)
-            {
-                double playerMapX = playerObject.MapX;
-                double playerMapY = playerObject.MapY;
-                double viewportCenterX = _currentMapContainerSize.Width / 2.0;
-                double viewportCenterY = _currentMapContainerSize.Height / 2.0;
-                double marginLeft = viewportCenterX - playerMapX;
-                double marginTop = viewportCenterY - playerMapY;
-
-                _logger.LogDebug("Calculating Canvas Margin: PlayerMap=({pX:F2},{pY:F2}), ViewportCenter=({vX:F2},{vY:F2}), TargetMargin=({mL:F2},{mT:F2})",
-                                 playerMapX, playerMapY, viewportCenterX, viewportCenterY, marginLeft, marginTop);
-
-                _targetCanvasMargin = new Thickness(marginLeft, marginTop, 0, 0);
-                StartMarginSmoothing();
-            }
-            else
-            {
-                _logger.LogTrace("Cannot calculate canvas margin: Player object (ID {PlayerId:X4}) not found or container size is zero/default.", _characterState.Id);
-                _targetCanvasMargin = new Thickness(0);
-                StartMarginSmoothing();
-            }
-        }
-
-        /// <summary>
-        /// Smoothly interpolates the canvas margin towards its target so the map doesn't jump
-        /// on every single tile step.
-        /// </summary>
-        private void StartMarginSmoothing()
-        {
-            if (_marginTimer != null)
-            {
-                if (!_marginTimer.IsEnabled) _marginTimer.Start();
-                return;
-            }
-
-            _marginTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-            _marginTimer.Tick += (_, _) =>
-            {
-                double currentLeft = CanvasMargin.Left;
-                double currentTop = CanvasMargin.Top;
-                double targetLeft = _targetCanvasMargin.Left;
-                double targetTop = _targetCanvasMargin.Top;
-
-                double nextLeft = currentLeft + ((targetLeft - currentLeft) * 0.28);
-                double nextTop = currentTop + ((targetTop - currentTop) * 0.28);
-
-                if (Math.Abs(targetLeft - nextLeft) < 0.4 && Math.Abs(targetTop - nextTop) < 0.4)
-                {
-                    CanvasMargin = _targetCanvasMargin;
-                    _marginTimer?.Stop();
-                    return;
-                }
-
-                CanvasMargin = new Thickness(nextLeft, nextTop, 0, 0);
-            };
-            _marginTimer.Start();
+            // Always derive from the current tile and scale: the cached MapObject position can be
+            // one frame behind right after a zoom.
+            MapCenterRequested?.Invoke(this, PlayerMapPoint);
         }
 
         /// <summary>
@@ -1423,7 +1510,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                 if (_mapObjectDictionary.TryGetValue(maskedId, out var mapObject))
                 {
                     mapObject.UpdatePosition(x, y, MapScale);
-                    if (maskedId == _characterState.Id) { CalculateCanvasMargin(); }
+                    if (maskedId == _characterState.Id) { RaiseMapCenterRequested(); }
                 }
                 else
                 {
@@ -1614,7 +1701,6 @@ namespace MuOnlineConsole.GUI.ViewModels
             {
                 mapObj.UpdateScale(MapScale);
             }
-            CalculateCanvasMargin();
         }
 
         // --- Commands for UI interaction ---
@@ -1623,6 +1709,12 @@ namespace MuOnlineConsole.GUI.ViewModels
         public void ZoomMapBy(double factor)
         {
             if (factor <= 0 || double.IsNaN(factor)) return;
+            if (!Dispatcher.UIThread.CheckAccess())
+            {
+                Dispatcher.UIThread.Post(() => ZoomMapBy(factor));
+                return;
+            }
+
             UserZoomedMap = true;
             MapScale = Math.Clamp(MapScale * factor, MinMapScale, MaxMapScale);
             _logger.LogInformation("MAPZOOM dynamic x{Factor:F3} -> {Scale:F2}", factor, MapScale);
