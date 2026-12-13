@@ -159,7 +159,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         private double _mapScale = 2.1;
         [ObservableProperty] private double _mapOffsetX = 0;
         [ObservableProperty] private double _mapOffsetY = 0;
-        private const double MaxMapScale = 12.0; // higher scales allocate huge textures and can crash the renderer
+        private const double MaxMapScale = 8.0; // higher scales allocate huge textures and can crash the renderer
         private const double MinMapScale = 0.5;
         private const double ScaleStep = 1.2;
 
