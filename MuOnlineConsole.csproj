@@ -29,6 +29,7 @@
   <ItemGroup>
     <AvaloniaResource Include="Assets\Maps\Lorencia.webp" />
     <AvaloniaResource Include="Assets\Items\*.png" />
+    <AvaloniaResource Include="Assets\ItemsReal\*.webp" />
   </ItemGroup>
 
   <ItemGroup>

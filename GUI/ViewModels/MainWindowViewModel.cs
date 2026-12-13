@@ -498,20 +498,20 @@ namespace MuOnlineConsole.GUI.ViewModels
         /// </summary>
         private static readonly Dictionary<string, Bitmap?> IconCache = new();
 
-        private static Bitmap? LoadItemIcon(string name)
+        private static Bitmap? LoadItemIcon(string relativePath)
         {
-            if (IconCache.TryGetValue(name, out var cached)) return cached;
+            if (IconCache.TryGetValue(relativePath, out var cached)) return cached;
             Bitmap? bitmap = null;
             try
             {
-                using var stream = AssetLoader.Open(new Uri($"avares://MuOnlineConsole/Assets/Items/{name}.png"));
+                using var stream = AssetLoader.Open(new Uri($"avares://MuOnlineConsole/{relativePath}"));
                 bitmap = new Bitmap(stream);
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[ICON] failed to load {name}: {ex.Message}");
+                Console.WriteLine($"[ICON] failed to load {relativePath}: {ex.Message}");
             }
-            IconCache[name] = bitmap;
+            IconCache[relativePath] = bitmap;
             return bitmap;
         }
 
@@ -520,6 +520,13 @@ namespace MuOnlineConsole.GUI.ViewModels
         {
             byte group = data.Length >= 6 ? (byte)(data[5] >> 4) : (byte)0;
             short id = data.Length >= 1 ? data[0] : (short)0;
+
+            // Prefer the real rendered icon when we have a mapping for this item.
+            var realIcon = ItemIcons.Get(group, id);
+            if (realIcon != null)
+            {
+                return (LoadItemIcon($"Assets/ItemsReal/{realIcon}.webp"), string.Empty, Brushes.Transparent);
+            }
 
             string file = group switch
             {
@@ -542,7 +549,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                 _ => "misc"
             };
 
-            return (LoadItemIcon(file), string.Empty, Brushes.Transparent);
+            return (LoadItemIcon($"Assets/Items/{file}.png"), string.Empty, Brushes.Transparent);
         }
 
         private static readonly string[] EquipmentLabels =
@@ -588,7 +595,7 @@ namespace MuOnlineConsole.GUI.ViewModels
             }
         }
 
-        public const double InventoryCellSize = 44;
+        public const double InventoryCellSize = 52;
 
         public double InventoryGridWidth => 8 * InventoryCellSize;
         public double InventoryGridHeight => (8 + _characterState.InventoryExpansionState) * InventoryCellSize;
