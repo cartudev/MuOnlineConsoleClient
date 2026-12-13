@@ -2,8 +2,10 @@ using Avalonia; // Needed for Size, AvaloniaPropertyChangedEventArgs, BindingPri
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using MuOnlineConsole.GUI.ViewModels;
 using Microsoft.Extensions.Logging; // Needed for ILogger
 
@@ -135,6 +137,9 @@ namespace MuOnlineConsole.GUI.Views
         private InventorySlotViewModel? _dragItem;
         private bool _dragFromEquipped;
         private Point _dragStart;
+        private bool _dragging;
+        private Border? _dragGhost;
+        private Canvas? _dragOverlay;
 
         private void OnInventoryItemPointerPressed(object? sender, PointerPressedEventArgs e)
         {
@@ -153,7 +158,6 @@ namespace MuOnlineConsole.GUI.Views
             _dragFromEquipped = false;
             _dragStart = e.GetPosition(this);
             e.Pointer.Capture(control);
-            _logger?.LogDebug("DnD: press candidate slot {Slot} (equipped=false)", slot.Slot);
         }
 
         private void OnEquippedItemPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -173,21 +177,13 @@ namespace MuOnlineConsole.GUI.Views
             _dragFromEquipped = true;
             _dragStart = e.GetPosition(this);
             e.Pointer.Capture(control);
-            _logger?.LogDebug("DnD: press candidate slot {Slot} (equipped=true)", slot.Slot);
         }
 
-        private void OnItemPointerMoved(object? sender, PointerEventArgs e)
-        {
-            OnWindowPointerMoved(sender, e);
-        }
+        private void OnItemPointerMoved(object? sender, PointerEventArgs e) => OnWindowPointerMoved(sender, e);
 
         private void OnItemPointerReleased(object? sender, PointerReleasedEventArgs e)
         {
-            if (_dragItem != null)
-            {
-                _logger?.LogDebug("DnD: released without drag (slot {Slot})", _dragItem.Slot);
-            }
-            _dragItem = null;
+            FinishDrag(e.GetPosition(this));
             e.Pointer.Capture(null);
         }
 
@@ -196,108 +192,133 @@ namespace MuOnlineConsole.GUI.Views
             if (_dragItem == null) return;
             if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
             {
-                _dragItem = null;
+                FinishDrag(e.GetPosition(this));
                 return;
             }
 
             var position = e.GetPosition(this);
-            if (Math.Abs(position.X - _dragStart.X) < 6 && Math.Abs(position.Y - _dragStart.Y) < 6) return;
+            if (!_dragging)
+            {
+                if (Math.Abs(position.X - _dragStart.X) < 6 && Math.Abs(position.Y - _dragStart.Y) < 6) return;
+                StartGhost();
+            }
 
+            MoveGhost(position);
+        }
+
+        private void StartGhost()
+        {
+            if (_dragItem == null) return;
+            _dragging = true;
+            _dragItem.ItemOpacity = 0.35;
+
+            _dragOverlay ??= this.FindControl<Canvas>("DragOverlay")
+                ?? this.GetVisualDescendants().OfType<Canvas>().FirstOrDefault(c => c.Name == "DragOverlay");
+            Console.WriteLine($"[DND] ghost overlay={(_dragOverlay != null)}");
+            if (_dragOverlay == null) return;
+
+            var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            if (_dragItem.IconImage != null)
+            {
+                panel.Children.Add(new Image { Source = _dragItem.IconImage, Width = 22, Height = 22 });
+            }
+            panel.Children.Add(new TextBlock
+            {
+                Text = _dragItem.Name,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                Foreground = Brushes.White
+            });
+
+            _dragGhost = new Border
+            {
+                Background = new SolidColorBrush(Color.Parse("#CC1E2230")),
+                BorderBrush = new SolidColorBrush(Color.Parse("#FFD24A")),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 4),
+                Child = panel,
+                Opacity = 0.92,
+                IsHitTestVisible = false
+            };
+            _dragOverlay.Children.Add(_dragGhost);
+        }
+
+        private void MoveGhost(Point position)
+        {
+            if (_dragGhost == null) return;
+            Canvas.SetLeft(_dragGhost, position.X + 14);
+            Canvas.SetTop(_dragGhost, position.Y + 14);
+        }
+
+        private void FinishDrag(Point position)
+        {
             var source = _dragItem;
-            if (DataContext is MainWindowViewModel vmm) vmm.AddLogMessage($"DnD: drag slot {source.Slot} (equipped={_dragFromEquipped})");
-            Console.WriteLine($"[DND] start slot={source.Slot} equipped={_dragFromEquipped}");
-            var data = new DataObject();
-            data.Set("mucc/item", new ItemDragData((byte)source.Slot, _dragFromEquipped));
+            var fromEquipped = _dragFromEquipped;
+            bool wasDragging = _dragging;
+
+            if (_dragGhost != null)
+            {
+                _dragOverlay?.Children.Remove(_dragGhost);
+                _dragGhost = null;
+            }
+            if (source != null) source.ItemOpacity = 1.0;
+
             _dragItem = null;
-            source.ItemOpacity = 0.35;
-            _ = RunDragAsync(e, data, source);
+            _dragging = false;
+
+            if (!wasDragging || source == null) return;
+            PerformDrop(source, fromEquipped, position);
         }
 
-        private async Task RunDragAsync(PointerEventArgs e, IDataObject data, InventorySlotViewModel source)
-        {
-            try
-            {
-                var result = await DragDrop.DoDragDrop(e, data, DragDropEffects.Move);
-                if (DataContext is MainWindowViewModel vmm2) vmm2.AddLogMessage($"DnD: finished ({result})");
-                Console.WriteLine($"[DND] finished result={result}");
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogDebug(ex, "Drag operation failed.");
-            }
-            finally
-            {
-                source.ItemOpacity = 1.0;
-            }
-        }
-
-        private static readonly IBrush DefaultSlotBorder = new SolidColorBrush(Color.Parse("#22FFFFFF"));
-        private static readonly IBrush HighlightSlotBorder = new SolidColorBrush(Color.Parse("#FFD24A"));
-
-        private void OnSlotDragOver(object? sender, DragEventArgs e)
-        {
-            e.DragEffects = DragDropEffects.Move;
-            e.Handled = true;
-            if (sender is Control control && control.DataContext is InventorySlotViewModel slot)
-            {
-                slot.BorderBrush = HighlightSlotBorder;
-            }
-        }
-
-        private void OnSlotDragLeave(object? sender, DragEventArgs e)
-        {
-            if (sender is Control control && control.DataContext is InventorySlotViewModel slot)
-            {
-                slot.BorderBrush = DefaultSlotBorder;
-            }
-        }
-
-        private async void OnEquipSlotDrop(object? sender, DragEventArgs e)
+        private void PerformDrop(InventorySlotViewModel source, bool fromEquipped, Point position)
         {
             if (DataContext is not MainWindowViewModel vm) return;
-            if (e.Data.Get("mucc/item") is not ItemDragData drag) return;
-            if (sender is not Control control || control.DataContext is not InventorySlotViewModel target) return;
 
-            e.Handled = true;
-            vm.AddLogMessage($"DnD: drop on equip slot {target.Slot} from slot {drag.Slot}");
-            Console.WriteLine($"[DND] drop equip target={target.Slot} source={drag.Slot}");
-            if (drag.FromEquipped) return;
-            await vm.SendCommandAsync($"equip {drag.Slot} {target.Slot}");
-        }
+            string? container = null;
+            InventorySlotViewModel? targetSlot = null;
+            var hit = this.InputHitTest(position) as Visual;
+            for (var visual = hit; visual != null; visual = visual.GetVisualParent())
+            {
+                if (visual is Control control)
+                {
+                    if (targetSlot == null && control.DataContext is InventorySlotViewModel slotVm) targetSlot = slotVm;
+                    if (control.Name is "InventoryCanvas" or "EquippedGrid" or "MapRootGrid")
+                    {
+                        container = control.Name;
+                        break;
+                    }
+                }
+            }
 
-        private async void OnInventoryCanvasDrop(object? sender, DragEventArgs e)
-        {
-            if (DataContext is not MainWindowViewModel vm) return;
-            if (e.Data.Get("mucc/item") is not ItemDragData drag) return;
-            if (sender is not Control control) return;
+            Console.WriteLine($"[DND] drop container={container ?? "none"} target={targetSlot?.Slot} source={source.Slot} equipped={fromEquipped}");
 
-            var position = e.GetPosition(control);
-            int column = (int)(position.X / MainWindowViewModel.InventoryCellSize);
-            int row = (int)(position.Y / MainWindowViewModel.InventoryCellSize);
-            if (column < 0 || column > 7 || row < 0) return;
+            switch (container)
+            {
+                case "EquippedGrid" when targetSlot != null && !fromEquipped:
+                    _ = vm.SendCommandAsync($"equip {source.Slot} {targetSlot.Slot}");
+                    break;
 
-            int slot = 12 + (row * 8) + column;
+                case "InventoryCanvas":
+                    var canvas = this.FindControl<Canvas>("InventoryCanvas");
+                    if (canvas == null) break;
+                    var canvasPoint = this.TranslatePoint(position, canvas) ?? position;
+                    int column = (int)(canvasPoint.X / MainWindowViewModel.InventoryCellSize);
+                    int row = (int)(canvasPoint.Y / MainWindowViewModel.InventoryCellSize);
+                    if (column < 0 || column > 7 || row < 0) break;
+                    int targetSlotIndex = 12 + (row * 8) + column;
+                    _ = vm.SendCommandAsync(fromEquipped
+                        ? $"unequip {source.Slot} {targetSlotIndex}"
+                        : $"moveitem {source.Slot} {targetSlotIndex}");
+                    break;
 
-            e.Handled = true;
-            vm.AddLogMessage($"DnD: drop on inventory slot {slot} from slot {drag.Slot}");
-            Console.WriteLine($"[DND] drop inventory target={slot} source={drag.Slot}");
-            if (drag.FromEquipped) await vm.SendCommandAsync($"unequip {drag.Slot} {slot}");
-            else await vm.SendCommandAsync($"moveitem {drag.Slot} {slot}");
-        }
-
-        private void OnMapItemDrop(object? sender, DragEventArgs e)
-        {
-            if (DataContext is not MainWindowViewModel vm) return;
-            if (e.Data.Get("mucc/item") is not ItemDragData drag) return;
-            if (drag.FromEquipped) return;
-            if (sender is not Control control) return;
-
-            var position = e.GetPosition(control);
-            var margin = vm.CanvasMargin;
-            vm.AddLogMessage($"DnD: drop on map from slot {drag.Slot}");
-            Console.WriteLine($"[DND] drop map source={drag.Slot}");
-            vm.DropItemOnMap(drag.Slot, position.X - margin.Left, position.Y - margin.Top);
-            e.Handled = true;
+                case "MapRootGrid" when !fromEquipped:
+                    var map = this.FindControl<Control>("MapRootGrid");
+                    if (map == null) break;
+                    var mapPoint = this.TranslatePoint(position, map) ?? position;
+                    var margin = vm.CanvasMargin;
+                    vm.DropItemOnMap((byte)source.Slot, mapPoint.X - margin.Left, mapPoint.Y - margin.Top);
+                    break;
+            }
         }
 
         private void ShowInventoryMenu(MainWindowViewModel vm, Control anchor, InventorySlotViewModel slot, bool isEquipped)
@@ -326,18 +347,6 @@ namespace MuOnlineConsole.GUI.Views
             }
 
             flyout.ShowAt(anchor);
-        }
-
-        private sealed class ItemDragData
-        {
-            public ItemDragData(byte slot, bool fromEquipped)
-            {
-                Slot = slot;
-                FromEquipped = fromEquipped;
-            }
-
-            public byte Slot { get; }
-            public bool FromEquipped { get; }
         }
 
         private void OnWindowKeyDown(object? sender, KeyEventArgs e)

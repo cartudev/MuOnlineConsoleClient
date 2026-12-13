@@ -25,6 +25,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty] private double _height = 62;
 
         // Visual category badge and drag feedback.
+        [ObservableProperty] private Avalonia.Media.Imaging.Bitmap? _iconImage;
         [ObservableProperty] private string _icon = string.Empty;
         [ObservableProperty] private IBrush _iconBrush = Brushes.Gray;
         [ObservableProperty] private double _itemOpacity = 1.0;

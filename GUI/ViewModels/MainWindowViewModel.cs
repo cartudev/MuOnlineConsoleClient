@@ -496,32 +496,53 @@ namespace MuOnlineConsole.GUI.ViewModels
         /// <summary>
         /// Builds the 8x8 inventory grid with one view model per slot.
         /// </summary>
-        /// <summary>Returns a short category badge and its color for an item (placeholder for real icons).</summary>
-        private static (string Icon, IBrush Brush) GetItemIcon(byte[] data)
+        private static readonly Dictionary<string, Bitmap?> IconCache = new();
+
+        private static Bitmap? LoadItemIcon(string name)
+        {
+            if (IconCache.TryGetValue(name, out var cached)) return cached;
+            Bitmap? bitmap = null;
+            try
+            {
+                using var stream = AssetLoader.Open(new Uri($"avares://MuOnlineConsole/Assets/Items/{name}.png"));
+                bitmap = new Bitmap(stream);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ICON] failed to load {name}: {ex.Message}");
+            }
+            IconCache[name] = bitmap;
+            return bitmap;
+        }
+
+        /// <summary>Returns the icon image and a short badge for an item category.</summary>
+        private static (Bitmap? Image, string Icon, IBrush Brush) GetItemIcon(byte[] data)
         {
             byte group = data.Length >= 6 ? (byte)(data[5] >> 4) : (byte)0;
             short id = data.Length >= 1 ? data[0] : (short)0;
 
-            return group switch
+            string file = group switch
             {
-                0 => ("SW", new SolidColorBrush(Color.Parse("#E05A4E"))),
-                1 => ("AX", new SolidColorBrush(Color.Parse("#E07A3E"))),
-                2 => ("MC", new SolidColorBrush(Color.Parse("#C9A227"))),
-                3 => ("SP", new SolidColorBrush(Color.Parse("#B07CC6"))),
-                4 => ("BW", new SolidColorBrush(Color.Parse("#8FBF5A"))),
-                5 => ("ST", new SolidColorBrush(Color.Parse("#5AA9E0"))),
-                6 => ("SH", new SolidColorBrush(Color.Parse("#4E7CE0"))),
-                7 => ("HM", new SolidColorBrush(Color.Parse("#7F8C8D"))),
-                8 => ("AR", new SolidColorBrush(Color.Parse("#5AA9E0"))),
-                9 => ("PT", new SolidColorBrush(Color.Parse("#5A8FE0"))),
-                10 => ("GL", new SolidColorBrush(Color.Parse("#9B8C6E"))),
-                11 => ("BT", new SolidColorBrush(Color.Parse("#8C6E5A"))),
-                12 => id <= 6 ? ("WG", new SolidColorBrush(Color.Parse("#E0C25A"))) : ("OR", new SolidColorBrush(Color.Parse("#B05AE0"))),
-                13 => ("RG", new SolidColorBrush(Color.Parse("#E0C25A"))),
-                14 => ("PO", new SolidColorBrush(Color.Parse("#5AE07A"))),
-                15 => ("SC", new SolidColorBrush(Color.Parse("#D0D0D0"))),
-                _ => ("?", Brushes.Gray)
+                0 => "sword",
+                1 => "axe",
+                2 => "axe",
+                3 => "sword",
+                4 => "bow",
+                5 => "staff",
+                6 => "shield",
+                7 => "helm",
+                8 => "armor",
+                9 => "pants",
+                10 => "gloves",
+                11 => "boots",
+                12 => id <= 6 ? "wings" : "jewel",
+                13 => id >= 12 ? "pendant" : "ring",
+                14 => (id == 11 || id >= 32) ? "box" : "potion",
+                15 => "scroll",
+                _ => "misc"
             };
+
+            return (LoadItemIcon(file), string.Empty, Brushes.Transparent);
         }
 
         private static readonly string[] EquipmentLabels =
@@ -552,6 +573,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                     entry.HasItem = true;
                     entry.Name = name;
                     entry.LevelText = details.Trim();
+                    entry.IconImage = GetItemIcon(data).Image;
                     entry.ToolTip = $"{EquipmentLabels[slot]} (slot {slot}): {name} {details}";
                     entry.Background = filledBackground;
                     entry.Foreground = Brushes.White;
@@ -566,7 +588,7 @@ namespace MuOnlineConsole.GUI.ViewModels
             }
         }
 
-        public const double InventoryCellSize = 62;
+        public const double InventoryCellSize = 44;
 
         public double InventoryGridWidth => 8 * InventoryCellSize;
         public double InventoryGridHeight => (8 + _characterState.InventoryExpansionState) * InventoryCellSize;
@@ -594,13 +616,14 @@ namespace MuOnlineConsole.GUI.ViewModels
                 string name = _characterState.GetItemName(data);
                 string details = _characterState.GetItemDetails(data);
 
-                var (icon, iconBrush) = GetItemIcon(data);
+                var (iconImage, icon, iconBrush) = GetItemIcon(data);
                 var entry = new InventorySlotViewModel
                 {
                     Slot = slot,
                     HasItem = true,
                     Name = name,
                     LevelText = details.Trim(),
+                    IconImage = iconImage,
                     Icon = icon,
                     IconBrush = iconBrush,
                     ToolTip = $"Slot {slot}: {name} {details} ({w}x{h})",

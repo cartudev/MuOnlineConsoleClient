@@ -378,7 +378,7 @@ namespace MuOnlineConsole.Client
         public void AddOrUpdateInventoryItem(byte slot, byte[] itemData)
         {
             _inventoryItems[slot] = itemData;
-            string itemName = ItemDatabase.GetItemName(itemData) ?? "Unknown Item";
+            string itemName = GetItemName(itemData);
             _logger.LogDebug("Inventory item added/updated at slot {Slot}: {ItemName}", slot, itemName);
         }
 
@@ -487,7 +487,7 @@ namespace MuOnlineConsole.Client
                 {
                     byte slot = kvp.Key;
                     byte[] itemData = kvp.Value;
-                    string itemName = ItemDatabase.GetItemName(itemData) ?? "Unknown Item";
+                    string itemName = GetItemName(itemData);
                     string itemDetails = ParseItemDetails(itemData);
                     sb.AppendLine($"  Slot {slot,3}: {itemName}{itemDetails}");
                 }
@@ -587,7 +587,7 @@ namespace MuOnlineConsole.Client
         /// </summary>
         public string FormatInventoryItem(byte slot, byte[] itemData)
         {
-            string itemName = ItemDatabase.GetItemName(itemData) ?? "Unknown Item";
+            string itemName = GetItemName(itemData);
             string itemDetails = ParseItemDetails(itemData);
             return $"Slot {slot,3}: {itemName}{itemDetails}";
         }
@@ -597,6 +597,9 @@ namespace MuOnlineConsole.Client
         /// </summary>
         public string GetItemName(byte[] itemData)
         {
+            var catalog = ItemCatalog.Get(itemData);
+            if (catalog != null) return catalog.Name;
+
             var name = ItemDatabase.GetItemName(itemData);
             if (name != null) return name;
             if (itemData.Length >= 6)
@@ -729,6 +732,20 @@ namespace MuOnlineConsole.Client
                     }
                 }
                 if (sockets.Any()) details.Append($" +Socket({string.Join(",", sockets)})");
+            }
+
+            // Base combat stats (damage / defense / requirements)
+            var catalog = ItemCatalog.Get(itemData);
+            if (catalog != null)
+            {
+                if (catalog.MaxDamage > 0) details.Append($" DMG {catalog.MinDamage}-{catalog.MaxDamage}");
+                if (catalog.Defense > 0) details.Append($" DEF {catalog.Defense}");
+
+                var requirements = new List<string>();
+                if (catalog.RequiredLevel > 0) requirements.Add($"Lv{catalog.RequiredLevel}");
+                if (catalog.RequiredStrength > 0) requirements.Add($"Str{catalog.RequiredStrength}");
+                if (catalog.RequiredDexterity > 0) requirements.Add($"Agi{catalog.RequiredDexterity}");
+                if (requirements.Count > 0) details.Append($" [Req {string.Join(" ", requirements)}]");
             }
 
             // Durability

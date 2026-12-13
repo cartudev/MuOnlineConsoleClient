@@ -1141,12 +1141,9 @@ namespace MuOnlineConsole.Client
             var items = _characterState.GetInventoryItems();
             foreach (var kv in items.Where(kv => kv.Key >= 12 && kv.Value.Length >= 6).OrderBy(kv => kv.Key))
             {
-                byte group = (byte)(kv.Value[5] >> 4);
-                if (group != 14) continue;
-                short id = kv.Value[0];
-                bool isMana = id is 4 or 5 or 6;
-                bool isHp = id is 0 or 1 or 2 or 3;
-                if (mana ? isMana : isHp) return kv.Key;
+                var info = ItemCatalog.Get(kv.Value);
+                if (info == null) continue;
+                if (mana ? info.Kind == "mp" : info.Kind == "hp") return kv.Key;
             }
             return null;
         }

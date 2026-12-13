@@ -407,7 +407,7 @@
                                     <StackPanel Spacing="8">
                                         <TextBlock Text="{Binding InventorySummary}" Foreground="{StaticResource ThemeAccentBrush}" FontWeight="SemiBold"/>
                                         <TextBlock Text="Equipped" FontWeight="SemiBold" Foreground="{StaticResource ThemeLightBrush}"/>
-                                        <ItemsControl ItemsSource="{Binding EquippedSlots}">
+                                        <ItemsControl x:Name="EquippedGrid" ItemsSource="{Binding EquippedSlots}">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate>
                                                     <UniformGrid Columns="6"/>
@@ -417,10 +417,6 @@
                                                 <DataTemplate DataType="vm:InventorySlotViewModel">
                                                     <Border Width="62" Height="54"
                                                             Margin="2"
-                                                            DragDrop.AllowDrop="True"
-                                                            DragDrop.DragOver="OnSlotDragOver"
-                                                            DragDrop.DragLeave="OnSlotDragLeave"
-                                                            DragDrop.Drop="OnEquipSlotDrop"
                                                             PointerPressed="OnEquippedItemPointerPressed"
                                                             PointerMoved="OnItemPointerMoved"
                                                             PointerReleased="OnItemPointerReleased"
@@ -430,6 +426,7 @@
                                                             CornerRadius="4"
                                                             ToolTip.Tip="{Binding ToolTip}">
                                                         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="1">
+                                                            <Image Source="{Binding IconImage}" Width="22" Height="22" Stretch="Uniform" IsHitTestVisible="False"/>
                                                             <TextBlock Text="{Binding SlotLabel}" FontSize="8" Foreground="#99FFFFFF" HorizontalAlignment="Center"/>
                                                             <TextBlock Text="{Binding Name}" FontSize="9" MaxWidth="58" TextAlignment="Center" TextWrapping="Wrap" Foreground="{Binding Foreground}"/>
                                                         </StackPanel>
@@ -440,11 +437,7 @@
                                         <TextBlock Text="Inventory" FontWeight="SemiBold" Foreground="{StaticResource ThemeLightBrush}"/>
                                         <Border Width="{Binding InventoryGridWidth}" Height="{Binding InventoryGridHeight}"
                                                 Background="#0AFFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="4">
-                                            <Canvas Width="{Binding InventoryGridWidth}" Height="{Binding InventoryGridHeight}"
-                                                    DragDrop.AllowDrop="True"
-                                                    DragDrop.DragOver="OnSlotDragOver"
-                                                            DragDrop.DragLeave="OnSlotDragLeave"
-                                                    DragDrop.Drop="OnInventoryCanvasDrop">
+                                            <Canvas x:Name="InventoryCanvas" Width="{Binding InventoryGridWidth}" Height="{Binding InventoryGridHeight}">
                                                 <Canvas.Background>
                                                     <DrawingBrush TileMode="Tile" Stretch="None" DestinationRect="0,0,62,62">
                                                         <DrawingBrush.Drawing>
@@ -491,24 +484,21 @@
                                                                     CornerRadius="4"
                                                                     ToolTip.Tip="{Binding ToolTip}">
                                                                 <Grid>
-                                                                    <Border HorizontalAlignment="Left" VerticalAlignment="Top"
-                                                                            Margin="3" Padding="3,0" CornerRadius="3"
-                                                                            Background="{Binding IconBrush}"
-                                                                            IsHitTestVisible="False">
-                                                                        <TextBlock Text="{Binding Icon}" FontSize="8" FontWeight="Bold" Foreground="Black"/>
+                                                                    <Image Source="{Binding IconImage}" Margin="3" Stretch="Uniform" IsHitTestVisible="False" Opacity="0.95"/>
+                                                                    <Border VerticalAlignment="Bottom" Background="#B3000000" CornerRadius="0,0,4,4" IsHitTestVisible="False">
+                                                                        <StackPanel Spacing="0" Margin="2,1">
+                                                                            <TextBlock Text="{Binding Name}"
+                                                                                       FontSize="8"
+                                                                                       TextAlignment="Center"
+                                                                                       TextWrapping="Wrap"
+                                                                                       Foreground="{Binding Foreground}"/>
+                                                                            <TextBlock Text="{Binding LevelText}"
+                                                                                       FontSize="7"
+                                                                                       TextAlignment="Center"
+                                                                                       TextWrapping="Wrap"
+                                                                                       Foreground="#FFD24A"/>
+                                                                        </StackPanel>
                                                                     </Border>
-                                                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="2" IsHitTestVisible="False">
-                                                                        <TextBlock Text="{Binding Name}"
-                                                                                   FontSize="10"
-                                                                                   TextAlignment="Center"
-                                                                                   TextWrapping="Wrap"
-                                                                                   Foreground="{Binding Foreground}"/>
-                                                                        <TextBlock Text="{Binding LevelText}"
-                                                                                   FontSize="9"
-                                                                                   TextAlignment="Center"
-                                                                                   TextWrapping="Wrap"
-                                                                                   Foreground="#FFD24A"/>
-                                                                    </StackPanel>
                                                                 </Grid>
                                                             </Border>
                                                         </DataTemplate>
@@ -776,10 +766,6 @@
                                         ClipToBounds="True">
                                     <Grid x:Name="MapRootGrid"
                                           PointerPressed="OnMapPointerPressed"
-                                          DragDrop.AllowDrop="True"
-                                          DragDrop.DragOver="OnSlotDragOver"
-                                                            DragDrop.DragLeave="OnSlotDragLeave"
-                                          DragDrop.Drop="OnMapItemDrop"
                                           Cursor="Hand">
                                         <!-- Map Base Image -->
                                         <Image Source="avares://MuOnlineConsole/Assets/Maps/Lorencia.webp"
@@ -1396,6 +1382,7 @@
                             Margin="8,0,0,0"/>
                 </Grid>
             </StackPanel>
+            <Canvas x:Name="DragOverlay" Grid.RowSpan="3" Grid.ColumnSpan="2" IsHitTestVisible="False" ZIndex="900"/>
         </Grid>
     </Border>
 </Grid>

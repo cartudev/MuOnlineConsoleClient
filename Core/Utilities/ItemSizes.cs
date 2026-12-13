@@ -143,6 +143,12 @@ namespace MuOnlineConsole.Core.Utilities
 
         public static (int Width, int Height) Get(byte group, short number)
         {
+            var catalogInfo = ItemCatalog.Get(group, number);
+            if (catalogInfo != null)
+            {
+                return (catalogInfo.Width, catalogInfo.Height);
+            }
+
             if (KnownSizes.TryGetValue((group * 100) + number, out var size))
             {
                 return size;
