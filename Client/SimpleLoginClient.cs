@@ -426,6 +426,7 @@ namespace MuOnlineConsole.Client
                 case "moveitem": await HandleMoveItemCommandAsync(args); break;
                 case "respawn": await _characterService.SendRespawnRequestAsync(); break;
                 case "equipment": HandleEquipmentCommand(); break;
+                case "item": HandleItemInfoCommand(args); break;
                 case "party": HandlePartyCommand(); break;
                 case "partylist": await _characterService.SendPartyListRequestAsync(); break;
                 case "partyauto":
@@ -873,6 +874,26 @@ namespace MuOnlineConsole.Client
 
             await _characterService.SendDropItemAsync(x, y, slot);
             _viewModel.AddLogMessage($"🗑️ Dropping slot {slot} at ({x},{y}).", LogLevel.Information);
+        }
+
+        private void HandleItemInfoCommand(string[] args)
+        {
+            if (args.Length != 1 || !byte.TryParse(args[0], out byte slot))
+            {
+                _viewModel.AddLogMessage("Usage: item <inventorySlot>", LogLevel.Warning);
+                return;
+            }
+            var items = _characterState.GetInventoryItems();
+            if (!items.TryGetValue(slot, out var data) || data == null)
+            {
+                _viewModel.AddLogMessage($"No item at slot {slot}.", LogLevel.Warning);
+                return;
+            }
+            byte group = data.Length >= 6 ? (byte)(data[5] >> 4) : (byte)0;
+            short id = data.Length >= 1 ? data[0] : (short)0;
+            string name = ItemDatabase.GetItemName(data) ?? "unknown";
+            _logger.LogInformation("ITEM slot={Slot} group={Group} id={Id} name='{Name}' hex={Hex}",
+                slot, group, id, name, Convert.ToHexString(data));
         }
 
         private static readonly string[] EquipmentSlotNames =

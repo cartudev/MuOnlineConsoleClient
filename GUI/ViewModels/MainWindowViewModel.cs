@@ -496,6 +496,34 @@ namespace MuOnlineConsole.GUI.ViewModels
         /// <summary>
         /// Builds the 8x8 inventory grid with one view model per slot.
         /// </summary>
+        /// <summary>Returns a short category badge and its color for an item (placeholder for real icons).</summary>
+        private static (string Icon, IBrush Brush) GetItemIcon(byte[] data)
+        {
+            byte group = data.Length >= 6 ? (byte)(data[5] >> 4) : (byte)0;
+            short id = data.Length >= 1 ? data[0] : (short)0;
+
+            return group switch
+            {
+                0 => ("SW", new SolidColorBrush(Color.Parse("#E05A4E"))),
+                1 => ("AX", new SolidColorBrush(Color.Parse("#E07A3E"))),
+                2 => ("MC", new SolidColorBrush(Color.Parse("#C9A227"))),
+                3 => ("SP", new SolidColorBrush(Color.Parse("#B07CC6"))),
+                4 => ("BW", new SolidColorBrush(Color.Parse("#8FBF5A"))),
+                5 => ("ST", new SolidColorBrush(Color.Parse("#5AA9E0"))),
+                6 => ("SH", new SolidColorBrush(Color.Parse("#4E7CE0"))),
+                7 => ("HM", new SolidColorBrush(Color.Parse("#7F8C8D"))),
+                8 => ("AR", new SolidColorBrush(Color.Parse("#5AA9E0"))),
+                9 => ("PT", new SolidColorBrush(Color.Parse("#5A8FE0"))),
+                10 => ("GL", new SolidColorBrush(Color.Parse("#9B8C6E"))),
+                11 => ("BT", new SolidColorBrush(Color.Parse("#8C6E5A"))),
+                12 => id <= 6 ? ("WG", new SolidColorBrush(Color.Parse("#E0C25A"))) : ("OR", new SolidColorBrush(Color.Parse("#B05AE0"))),
+                13 => ("RG", new SolidColorBrush(Color.Parse("#E0C25A"))),
+                14 => ("PO", new SolidColorBrush(Color.Parse("#5AE07A"))),
+                15 => ("SC", new SolidColorBrush(Color.Parse("#D0D0D0"))),
+                _ => ("?", Brushes.Gray)
+            };
+        }
+
         private static readonly string[] EquipmentLabels =
         {
             "Weapon", "Shield", "Helm", "Armor", "Pants", "Gloves", "Boots", "Wings", "Pet", "Pendant", "Ring1", "Ring2"
@@ -558,18 +586,23 @@ namespace MuOnlineConsole.GUI.ViewModels
                 if (data == null) continue;
 
                 var (w, h) = ItemSizes.Get(data);
-                int col = slot % 8;
-                int row = slot / 8;
+                // Inventory slots start at 12; the visible grid is 8x8 starting at slot 12.
+                int visualIndex = slot - 12;
+                int col = visualIndex % 8;
+                int row = visualIndex / 8;
 
                 string name = _characterState.GetItemName(data);
                 string details = _characterState.GetItemDetails(data);
 
+                var (icon, iconBrush) = GetItemIcon(data);
                 var entry = new InventorySlotViewModel
                 {
                     Slot = slot,
                     HasItem = true,
                     Name = name,
                     LevelText = details.Trim(),
+                    Icon = icon,
+                    IconBrush = iconBrush,
                     ToolTip = $"Slot {slot}: {name} {details} ({w}x{h})",
                     Background = filledBackground,
                     X = col * InventoryCellSize,

@@ -595,7 +595,17 @@ namespace MuOnlineConsole.Client
         /// <summary>
         /// Gets the display name of an item from its raw data.
         /// </summary>
-        public string GetItemName(byte[] itemData) => ItemDatabase.GetItemName(itemData) ?? "Unknown Item";
+        public string GetItemName(byte[] itemData)
+        {
+            var name = ItemDatabase.GetItemName(itemData);
+            if (name != null) return name;
+            if (itemData.Length >= 6)
+            {
+                byte group = (byte)(itemData[5] >> 4);
+                return $"Item g{group} #{itemData[0]}";
+            }
+            return "Unknown Item";
+        }
 
         /// <summary>
         /// Gets the displayable details (level, options, luck, skill) of an item from its raw data.

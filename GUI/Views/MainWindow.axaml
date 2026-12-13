@@ -419,6 +419,7 @@
                                                             Margin="2"
                                                             DragDrop.AllowDrop="True"
                                                             DragDrop.DragOver="OnSlotDragOver"
+                                                            DragDrop.DragLeave="OnSlotDragLeave"
                                                             DragDrop.Drop="OnEquipSlotDrop"
                                                             PointerPressed="OnEquippedItemPointerPressed"
                                                             PointerMoved="OnItemPointerMoved"
@@ -442,6 +443,7 @@
                                             <Canvas Width="{Binding InventoryGridWidth}" Height="{Binding InventoryGridHeight}"
                                                     DragDrop.AllowDrop="True"
                                                     DragDrop.DragOver="OnSlotDragOver"
+                                                            DragDrop.DragLeave="OnSlotDragLeave"
                                                     DragDrop.Drop="OnInventoryCanvasDrop">
                                                 <Canvas.Background>
                                                     <DrawingBrush TileMode="Tile" Stretch="None" DestinationRect="0,0,62,62">
@@ -482,23 +484,32 @@
                                                                     PointerPressed="OnInventoryItemPointerPressed"
                                                                     PointerMoved="OnItemPointerMoved"
                                                                     PointerReleased="OnItemPointerReleased"
+                                                                    Opacity="{Binding ItemOpacity}"
                                                                     Background="{Binding Background}"
-                                                                    BorderBrush="#22FFFFFF"
+                                                                    BorderBrush="{Binding BorderBrush}"
                                                                     BorderThickness="1"
                                                                     CornerRadius="4"
                                                                     ToolTip.Tip="{Binding ToolTip}">
-                                                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="2">
-                                                                    <TextBlock Text="{Binding Name}"
-                                                                               FontSize="10"
-                                                                               TextAlignment="Center"
-                                                                               TextWrapping="Wrap"
-                                                                               Foreground="{Binding Foreground}"/>
-                                                                    <TextBlock Text="{Binding LevelText}"
-                                                                               FontSize="9"
-                                                                               TextAlignment="Center"
-                                                                               TextWrapping="Wrap"
-                                                                               Foreground="#FFD24A"/>
-                                                                </StackPanel>
+                                                                <Grid>
+                                                                    <Border HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                                            Margin="3" Padding="3,0" CornerRadius="3"
+                                                                            Background="{Binding IconBrush}"
+                                                                            IsHitTestVisible="False">
+                                                                        <TextBlock Text="{Binding Icon}" FontSize="8" FontWeight="Bold" Foreground="Black"/>
+                                                                    </Border>
+                                                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="2" IsHitTestVisible="False">
+                                                                        <TextBlock Text="{Binding Name}"
+                                                                                   FontSize="10"
+                                                                                   TextAlignment="Center"
+                                                                                   TextWrapping="Wrap"
+                                                                                   Foreground="{Binding Foreground}"/>
+                                                                        <TextBlock Text="{Binding LevelText}"
+                                                                                   FontSize="9"
+                                                                                   TextAlignment="Center"
+                                                                                   TextWrapping="Wrap"
+                                                                                   Foreground="#FFD24A"/>
+                                                                    </StackPanel>
+                                                                </Grid>
                                                             </Border>
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
@@ -767,6 +778,7 @@
                                           PointerPressed="OnMapPointerPressed"
                                           DragDrop.AllowDrop="True"
                                           DragDrop.DragOver="OnSlotDragOver"
+                                                            DragDrop.DragLeave="OnSlotDragLeave"
                                           DragDrop.Drop="OnMapItemDrop"
                                           Cursor="Hand">
                                         <!-- Map Base Image -->

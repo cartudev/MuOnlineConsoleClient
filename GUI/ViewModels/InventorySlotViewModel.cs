@@ -23,5 +23,11 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty] private double _y;
         [ObservableProperty] private double _width = 62;
         [ObservableProperty] private double _height = 62;
+
+        // Visual category badge and drag feedback.
+        [ObservableProperty] private string _icon = string.Empty;
+        [ObservableProperty] private IBrush _iconBrush = Brushes.Gray;
+        [ObservableProperty] private double _itemOpacity = 1.0;
+        [ObservableProperty] private IBrush _borderBrush = new SolidColorBrush(Color.Parse("#22FFFFFF"));
     }
 }

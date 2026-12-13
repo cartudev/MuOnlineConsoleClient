@@ -2,6 +2,7 @@ using Avalonia; // Needed for Size, AvaloniaPropertyChangedEventArgs, BindingPri
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using MuOnlineConsole.GUI.ViewModels;
 using Microsoft.Extensions.Logging; // Needed for ILogger
@@ -202,17 +203,49 @@ namespace MuOnlineConsole.GUI.Views
             var position = e.GetPosition(this);
             if (Math.Abs(position.X - _dragStart.X) < 6 && Math.Abs(position.Y - _dragStart.Y) < 6) return;
 
-            _logger?.LogInformation("DnD: starting drag from slot {Slot} (equipped={Equipped})", _dragItem.Slot, _dragFromEquipped);
+            var source = _dragItem;
             var data = new DataObject();
-            data.Set("mucc/item", new ItemDragData((byte)_dragItem.Slot, _dragFromEquipped));
+            data.Set("mucc/item", new ItemDragData((byte)source.Slot, _dragFromEquipped));
             _dragItem = null;
-            _ = DragDrop.DoDragDrop(e, data, DragDropEffects.Move);
+            source.ItemOpacity = 0.35;
+            _ = RunDragAsync(e, data, source);
         }
+
+        private async Task RunDragAsync(PointerEventArgs e, IDataObject data, InventorySlotViewModel source)
+        {
+            try
+            {
+                await DragDrop.DoDragDrop(e, data, DragDropEffects.Move);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogDebug(ex, "Drag operation failed.");
+            }
+            finally
+            {
+                source.ItemOpacity = 1.0;
+            }
+        }
+
+        private static readonly IBrush DefaultSlotBorder = new SolidColorBrush(Color.Parse("#22FFFFFF"));
+        private static readonly IBrush HighlightSlotBorder = new SolidColorBrush(Color.Parse("#FFD24A"));
 
         private void OnSlotDragOver(object? sender, DragEventArgs e)
         {
             e.DragEffects = DragDropEffects.Move;
             e.Handled = true;
+            if (sender is Control control && control.DataContext is InventorySlotViewModel slot)
+            {
+                slot.BorderBrush = HighlightSlotBorder;
+            }
+        }
+
+        private void OnSlotDragLeave(object? sender, DragEventArgs e)
+        {
+            if (sender is Control control && control.DataContext is InventorySlotViewModel slot)
+            {
+                slot.BorderBrush = DefaultSlotBorder;
+            }
         }
 
         private async void OnEquipSlotDrop(object? sender, DragEventArgs e)
@@ -238,8 +271,7 @@ namespace MuOnlineConsole.GUI.Views
             int row = (int)(position.Y / MainWindowViewModel.InventoryCellSize);
             if (column < 0 || column > 7 || row < 0) return;
 
-            int slot = (row * 8) + column;
-            if (slot < 12) return;
+            int slot = 12 + (row * 8) + column;
 
             e.Handled = true;
             _logger?.LogInformation("DnD: drop on inventory slot {Slot} from slot {Source} (equipped={Equipped})", slot, drag.Slot, drag.FromEquipped);
