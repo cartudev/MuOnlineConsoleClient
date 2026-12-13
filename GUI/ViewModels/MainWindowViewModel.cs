@@ -1212,6 +1212,20 @@ namespace MuOnlineConsole.GUI.ViewModels
             _ = _client.MapClickAsync((byte)tileX, (byte)tileY);
         }
 
+        /// <summary>Drops an inventory item on the map at the given pixel position.</summary>
+        public void DropItemOnMap(byte slot, double pixelX, double pixelY)
+        {
+            if (_client == null || !_characterState.IsInGame) return;
+            double scale = MapScale;
+            if (scale <= 0.01) return;
+
+            int tileX = (int)Math.Round(pixelX / scale);
+            int tileY = MaxMapCoordinate - (int)Math.Round(pixelY / scale);
+            if (tileX < 0 || tileY < 0 || tileX > 255 || tileY > 255) return;
+
+            _ = _client.ProcessCommandAsync($"drop {slot} {tileX} {tileY}");
+        }
+
         [RelayCommand]
         private async Task ToggleHelper()
         {
@@ -1243,6 +1257,18 @@ namespace MuOnlineConsole.GUI.ViewModels
             HelperRoam = !HelperRoam;
             AddLogMessage($"🤖 Helper roam: {(HelperRoam ? "on" : "off")}.", LogLevel.Information);
         }
+
+        [RelayCommand]
+        private Task AddStrength() => SendCommandAsync("say /addstr 1");
+
+        [RelayCommand]
+        private Task AddAgility() => SendCommandAsync("say /addagi 1");
+
+        [RelayCommand]
+        private Task AddVitality() => SendCommandAsync("say /addvit 1");
+
+        [RelayCommand]
+        private Task AddEnergy() => SendCommandAsync("say /addene 1");
 
         /// <summary>Sends a raw client command (used by UI item interactions).</summary>
         public Task SendCommandAsync(string command)

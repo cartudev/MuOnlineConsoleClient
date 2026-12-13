@@ -423,6 +423,7 @@ namespace MuOnlineConsole.Client
                 case "config": HandleConfigCommand(); break;
                 case "set": HandleSetCommand(args); break;
                 case "drop": await HandleDropCommandAsync(args); break;
+                case "moveitem": await HandleMoveItemCommandAsync(args); break;
                 case "respawn": await _characterService.SendRespawnRequestAsync(); break;
                 case "equipment": HandleEquipmentCommand(); break;
                 case "party": HandlePartyCommand(); break;
@@ -574,6 +575,8 @@ namespace MuOnlineConsole.Client
             var terrain = GetTerrain();
             if (terrain == null)
             {
+                // No terrain file for this map: walk step by step towards the target.
+                await WalkSimpleTowardsAsync(targetX, targetY);
                 return;
             }
 
@@ -651,6 +654,43 @@ namespace MuOnlineConsole.Client
                     if (!moved)
                     {
                         continue;
+                    }
+                }
+            }
+            finally
+            {
+                _isWalking = false;
+            }
+        }
+
+        /// <summary>
+        /// Fallback walking for maps without a terrain file: one step at a time towards the target.
+        /// </summary>
+        private async Task WalkSimpleTowardsAsync(byte targetX, byte targetY)
+        {
+            _isWalking = true;
+            try
+            {
+                for (int step = 0; step < 120; step++)
+                {
+                    if (!IsInGame) break;
+                    int dx = targetX - _characterState.PositionX;
+                    int dy = targetY - _characterState.PositionY;
+                    if (Math.Abs(dx) <= 1 && Math.Abs(dy) <= 1) break;
+
+                    byte dir = GetDirectionToward(targetX, targetY);
+                    var (ox, oy) = DirectionOffsets[dir];
+                    byte startX = _characterState.PositionX;
+                    byte startY = _characterState.PositionY;
+                    await _characterService.SendWalkRequestAsync(startX, startY, new[] { TranslateDirection(dir) });
+                    await Task.Delay(450);
+
+                    if (_characterState.PositionX == startX && _characterState.PositionY == startY)
+                    {
+                        // Try a perpendicular direction to go around a wall.
+                        byte altDir = (byte)((dir + 2) % 8);
+                        await _characterService.SendWalkRequestAsync(startX, startY, new[] { TranslateDirection(altDir) });
+                        await Task.Delay(450);
                     }
                 }
             }
@@ -791,6 +831,23 @@ namespace MuOnlineConsole.Client
             {
                 _viewModel.AddLogMessage("Usage: talk <npcId|near>", LogLevel.Warning);
             }
+        }
+
+        private async Task HandleMoveItemCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot move item - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 2 || !byte.TryParse(args[0], out byte fromSlot) || !byte.TryParse(args[1], out byte toSlot))
+            {
+                _viewModel.AddLogMessage("Usage: moveitem <fromSlot> <toSlot>", LogLevel.Warning);
+                return;
+            }
+            var items = _characterState.GetInventoryItems();
+            if (!items.TryGetValue(fromSlot, out var itemData) || itemData == null)
+            {
+                _viewModel.AddLogMessage($"No item at inventory slot {fromSlot}.", LogLevel.Warning);
+                return;
+            }
+            await MoveItemAsync(0, fromSlot, itemData, 0, toSlot);
         }
 
         private async Task HandleDropCommandAsync(string[] args)

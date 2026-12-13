@@ -417,7 +417,12 @@
                                                 <DataTemplate DataType="vm:InventorySlotViewModel">
                                                     <Border Width="62" Height="54"
                                                             Margin="2"
+                                                            DragDrop.AllowDrop="True"
+                                                            DragDrop.DragOver="OnSlotDragOver"
+                                                            DragDrop.Drop="OnEquipSlotDrop"
                                                             PointerPressed="OnEquippedItemPointerPressed"
+                                                            PointerMoved="OnItemPointerMoved"
+                                                            PointerReleased="OnItemPointerReleased"
                                                             Background="{Binding Background}"
                                                             BorderBrush="#224FA3FF"
                                                             BorderThickness="1"
@@ -434,7 +439,10 @@
                                         <TextBlock Text="Inventory" FontWeight="SemiBold" Foreground="{StaticResource ThemeLightBrush}"/>
                                         <Border Width="{Binding InventoryGridWidth}" Height="{Binding InventoryGridHeight}"
                                                 Background="#0AFFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="4">
-                                            <Canvas Width="{Binding InventoryGridWidth}" Height="{Binding InventoryGridHeight}">
+                                            <Canvas Width="{Binding InventoryGridWidth}" Height="{Binding InventoryGridHeight}"
+                                                    DragDrop.AllowDrop="True"
+                                                    DragDrop.DragOver="OnSlotDragOver"
+                                                    DragDrop.Drop="OnInventoryCanvasDrop">
                                                 <Canvas.Background>
                                                     <DrawingBrush TileMode="Tile" Stretch="None" DestinationRect="0,0,62,62">
                                                         <DrawingBrush.Drawing>
@@ -472,6 +480,8 @@
                                                             <Border Width="{Binding Width}" Height="{Binding Height}"
                                                                     Margin="2"
                                                                     PointerPressed="OnInventoryItemPointerPressed"
+                                                                    PointerMoved="OnItemPointerMoved"
+                                                                    PointerReleased="OnItemPointerReleased"
                                                                     Background="{Binding Background}"
                                                                     BorderBrush="#22FFFFFF"
                                                                     BorderThickness="1"
@@ -755,6 +765,9 @@
                                         ClipToBounds="True">
                                     <Grid x:Name="MapRootGrid"
                                           PointerPressed="OnMapPointerPressed"
+                                          DragDrop.AllowDrop="True"
+                                          DragDrop.DragOver="OnSlotDragOver"
+                                          DragDrop.Drop="OnMapItemDrop"
                                           Cursor="Hand">
                                         <!-- Map Base Image -->
                                         <Image Source="avares://MuOnlineConsole/Assets/Maps/Lorencia.webp"
@@ -1182,21 +1195,25 @@
                                     <TextBlock Grid.Column="0" Text="Level:" FontWeight="Bold" Foreground="{StaticResource ThemeAccentBrush}" Width="80"/>
                                     <TextBlock Grid.Column="1" Text="{Binding CharLevelDisplay}" FontWeight="Bold" Foreground="{StaticResource ThemeAccentBrush}"/>
                                 </Grid>
-                                <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,0">
+                                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,0">
                                     <TextBlock Grid.Column="0" Text="Strength:" FontWeight="SemiBold" Foreground="{StaticResource ThemeLightBrush}" Width="80"/>
                                     <TextBlock Grid.Column="1" Text="{Binding CharStrength}" Foreground="{StaticResource ThemeLightBrush}"/>
+                                    <Button Grid.Column="2" Content="+" Command="{Binding AddStrengthCommand}" Padding="6,0" MinWidth="24" FontSize="12" VerticalAlignment="Center"/>
                                 </Grid>
-                                <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,0">
+                                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,0">
                                     <TextBlock Grid.Column="0" Text="Agility:" FontWeight="SemiBold" Foreground="{StaticResource ThemeLightBrush}" Width="80"/>
                                     <TextBlock Grid.Column="1" Text="{Binding CharAgility}" Foreground="{StaticResource ThemeLightBrush}"/>
+                                    <Button Grid.Column="2" Content="+" Command="{Binding AddAgilityCommand}" Padding="6,0" MinWidth="24" FontSize="12" VerticalAlignment="Center"/>
                                 </Grid>
-                                <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,0">
+                                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,0">
                                     <TextBlock Grid.Column="0" Text="Vitality:" FontWeight="SemiBold" Foreground="{StaticResource ThemeLightBrush}" Width="80"/>
                                     <TextBlock Grid.Column="1" Text="{Binding CharVitality}" Foreground="{StaticResource ThemeLightBrush}"/>
+                                    <Button Grid.Column="2" Content="+" Command="{Binding AddVitalityCommand}" Padding="6,0" MinWidth="24" FontSize="12" VerticalAlignment="Center"/>
                                 </Grid>
-                                <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,0">
+                                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,0">
                                     <TextBlock Grid.Column="0" Text="Energy:" FontWeight="SemiBold" Foreground="{StaticResource ThemeLightBrush}" Width="80"/>
                                     <TextBlock Grid.Column="1" Text="{Binding CharEnergy}" Foreground="{StaticResource ThemeLightBrush}"/>
+                                    <Button Grid.Column="2" Content="+" Command="{Binding AddEnergyCommand}" Padding="6,0" MinWidth="24" FontSize="12" VerticalAlignment="Center"/>
                                 </Grid>
                                 <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,0">
                                     <TextBlock Grid.Column="0" Text="Command:" FontWeight="SemiBold" Foreground="{StaticResource ThemeLightBrush}" Width="80"/>

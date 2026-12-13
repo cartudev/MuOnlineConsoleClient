@@ -85,6 +85,8 @@ namespace MuOnlineConsole.GUI.Views
 
             // Ctrl +/- zoom
             this.AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
+            // Drag & drop from inventory/equipment
+            this.AddHandler(PointerMovedEvent, OnWindowPointerMoved, RoutingStrategies.Tunnel);
 
             // Hook Loaded event to find controls and perform post-load setup
             this.Loaded += (s, e) =>
@@ -129,25 +131,28 @@ namespace MuOnlineConsole.GUI.Views
 
         private double _lastPinchScale = 1.0;
 
+        private InventorySlotViewModel? _dragItem;
+        private bool _dragFromEquipped;
+        private Point _dragStart;
+
         private void OnInventoryItemPointerPressed(object? sender, PointerPressedEventArgs e)
         {
             if (DataContext is not MainWindowViewModel vm) return;
             if (sender is not Control control || control.DataContext is not InventorySlotViewModel slot || !slot.HasItem) return;
 
             var point = e.GetCurrentPoint(control);
-            bool isRight = point.Properties.IsRightButtonPressed;
-            bool isDouble = e.ClickCount >= 2;
-
-            if (isRight || !isDouble)
+            if (point.Properties.IsRightButtonPressed)
             {
                 e.Handled = true;
                 ShowInventoryMenu(vm, control, slot, isEquipped: false);
+                return;
             }
-            else
-            {
-                e.Handled = true;
-                _ = vm.SendCommandAsync($"equip {slot.Slot}");
-            }
+
+            _dragItem = slot;
+            _dragFromEquipped = false;
+            _dragStart = e.GetPosition(this);
+            e.Pointer.Capture(control);
+            _logger?.LogDebug("DnD: press candidate slot {Slot} (equipped=false)", slot.Slot);
         }
 
         private void OnEquippedItemPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -156,17 +161,104 @@ namespace MuOnlineConsole.GUI.Views
             if (sender is not Control control || control.DataContext is not InventorySlotViewModel slot || !slot.HasItem) return;
 
             var point = e.GetCurrentPoint(control);
-            bool isRight = point.Properties.IsRightButtonPressed;
-            if (isRight || e.ClickCount < 2)
+            if (point.Properties.IsRightButtonPressed)
             {
                 e.Handled = true;
                 ShowInventoryMenu(vm, control, slot, isEquipped: true);
+                return;
             }
-            else
+
+            _dragItem = slot;
+            _dragFromEquipped = true;
+            _dragStart = e.GetPosition(this);
+            e.Pointer.Capture(control);
+            _logger?.LogDebug("DnD: press candidate slot {Slot} (equipped=true)", slot.Slot);
+        }
+
+        private void OnItemPointerMoved(object? sender, PointerEventArgs e)
+        {
+            OnWindowPointerMoved(sender, e);
+        }
+
+        private void OnItemPointerReleased(object? sender, PointerReleasedEventArgs e)
+        {
+            if (_dragItem != null)
             {
-                e.Handled = true;
-                _ = vm.SendCommandAsync($"unequip {slot.Slot}");
+                _logger?.LogDebug("DnD: released without drag (slot {Slot})", _dragItem.Slot);
             }
+            _dragItem = null;
+            e.Pointer.Capture(null);
+        }
+
+        private void OnWindowPointerMoved(object? sender, PointerEventArgs e)
+        {
+            if (_dragItem == null) return;
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            {
+                _dragItem = null;
+                return;
+            }
+
+            var position = e.GetPosition(this);
+            if (Math.Abs(position.X - _dragStart.X) < 6 && Math.Abs(position.Y - _dragStart.Y) < 6) return;
+
+            _logger?.LogInformation("DnD: starting drag from slot {Slot} (equipped={Equipped})", _dragItem.Slot, _dragFromEquipped);
+            var data = new DataObject();
+            data.Set("mucc/item", new ItemDragData((byte)_dragItem.Slot, _dragFromEquipped));
+            _dragItem = null;
+            _ = DragDrop.DoDragDrop(e, data, DragDropEffects.Move);
+        }
+
+        private void OnSlotDragOver(object? sender, DragEventArgs e)
+        {
+            e.DragEffects = DragDropEffects.Move;
+            e.Handled = true;
+        }
+
+        private async void OnEquipSlotDrop(object? sender, DragEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
+            if (e.Data.Get("mucc/item") is not ItemDragData drag) return;
+            if (sender is not Control control || control.DataContext is not InventorySlotViewModel target) return;
+
+            e.Handled = true;
+            _logger?.LogInformation("DnD: drop on equip slot {Target} from inventory slot {Source}", target.Slot, drag.Slot);
+            if (drag.FromEquipped) return;
+            await vm.SendCommandAsync($"equip {drag.Slot} {target.Slot}");
+        }
+
+        private async void OnInventoryCanvasDrop(object? sender, DragEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
+            if (e.Data.Get("mucc/item") is not ItemDragData drag) return;
+            if (sender is not Control control) return;
+
+            var position = e.GetPosition(control);
+            int column = (int)(position.X / MainWindowViewModel.InventoryCellSize);
+            int row = (int)(position.Y / MainWindowViewModel.InventoryCellSize);
+            if (column < 0 || column > 7 || row < 0) return;
+
+            int slot = (row * 8) + column;
+            if (slot < 12) return;
+
+            e.Handled = true;
+            _logger?.LogInformation("DnD: drop on inventory slot {Slot} from slot {Source} (equipped={Equipped})", slot, drag.Slot, drag.FromEquipped);
+            if (drag.FromEquipped) await vm.SendCommandAsync($"unequip {drag.Slot} {slot}");
+            else await vm.SendCommandAsync($"moveitem {drag.Slot} {slot}");
+        }
+
+        private void OnMapItemDrop(object? sender, DragEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
+            if (e.Data.Get("mucc/item") is not ItemDragData drag) return;
+            if (drag.FromEquipped) return;
+            if (sender is not Control control) return;
+
+            var position = e.GetPosition(control);
+            var margin = vm.CanvasMargin;
+            _logger?.LogInformation("DnD: drop on map from slot {Slot}", drag.Slot);
+            vm.DropItemOnMap(drag.Slot, position.X - margin.Left, position.Y - margin.Top);
+            e.Handled = true;
         }
 
         private void ShowInventoryMenu(MainWindowViewModel vm, Control anchor, InventorySlotViewModel slot, bool isEquipped)
@@ -195,6 +287,18 @@ namespace MuOnlineConsole.GUI.Views
             }
 
             flyout.ShowAt(anchor);
+        }
+
+        private sealed class ItemDragData
+        {
+            public ItemDragData(byte slot, bool fromEquipped)
+            {
+                Slot = slot;
+                FromEquipped = fromEquipped;
+            }
+
+            public byte Slot { get; }
+            public bool FromEquipped { get; }
         }
 
         private void OnWindowKeyDown(object? sender, KeyEventArgs e)
