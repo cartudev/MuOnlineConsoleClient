@@ -39,7 +39,12 @@ namespace MuOnlineConsole.Client
         private ClientConnectionState _currentState = ClientConnectionState.Initial;
         private List<ServerInfo> _serverList = new();
         private List<(string Name, CharacterClassNumber Class)>? _pendingCharacterSelection = null;
-        private bool _isWalking = false;
+        private volatile bool _isWalking = false;
+        private volatile bool _cancelMovement;
+        private DateTime _lastStuckRelogAt = DateTime.MinValue;
+
+        // Collision cells learned at runtime (map objects like planters are not in the .att file).
+        private readonly Dictionary<int, HashSet<(int X, int Y)>> _learnedBlocked = new();
         private CancellationTokenSource? _farmCts;
         private CancellationTokenSource? _cancellationTokenSource;
         private bool _autoReconnect = true;
@@ -450,6 +455,10 @@ namespace MuOnlineConsole.Client
                 case "drop": await HandleDropCommandAsync(args); break;
                 case "moveitem": await HandleMoveItemCommandAsync(args); break;
                 case "respawn": await _characterService.SendRespawnRequestAsync(); break;
+                case "stop":
+                case "cancel":
+                    CancelAllActions();
+                    break;
                 case "equipment": HandleEquipmentCommand(); break;
                 case "item": HandleItemInfoCommand(args); break;
                 case "party": HandlePartyCommand(); break;
@@ -530,6 +539,19 @@ namespace MuOnlineConsole.Client
             }
         }
 
+        /// <summary>
+        /// Cancels everything the client is doing: walking, farm, follow and the open NPC dialog.
+        /// </summary>
+        public void CancelAllActions()
+        {
+            _cancelMovement = true;
+            _logger.LogInformation("⏹️ CancelAllActions requested.");
+            StopFarm();
+            StopFollow();
+            _ = _characterService.SendCloseNpcDialogAsync();
+            _viewModel.AddLogMessage("⏹️ Acciones canceladas (caminata/helper/follow).", LogLevel.Information);
+        }
+
         private async Task HandleMoveCommandAsync(string[] args)
         {
             if (!IsInGame) { _viewModel.AddLogMessage("Cannot move - not in game.", LogLevel.Warning); return; }
@@ -544,7 +566,18 @@ namespace MuOnlineConsole.Client
         private async Task HandleWalkToCommandAsync(string[] args)
         {
             if (!IsInGame) { _viewModel.AddLogMessage("Cannot walk - not in game.", LogLevel.Warning); return; }
-            if (_isWalking) { _viewModel.AddLogMessage("🚶 Cannot walk - already walking.", LogLevel.Warning); return; }
+
+            if (_isWalking)
+            {
+                // A new destination redirects the current walk (like clicking again in the game client).
+                _cancelMovement = true;
+                for (int i = 0; i < 40 && _isWalking; i++)
+                {
+                    await Task.Delay(50);
+                }
+            }
+
+            _cancelMovement = false;
             if (args.Length == 2 && byte.TryParse(args[0], out byte targetX) && byte.TryParse(args[1], out byte targetY))
             {
                 _viewModel.AddLogMessage($"🚶 Walking to ({targetX},{targetY})...", LogLevel.Information);
@@ -555,6 +588,67 @@ namespace MuOnlineConsole.Client
 
         private TerrainMap? _terrain;
         private int _terrainMapId = -1;
+
+        private static string LearnedCollisionPath(int mapId)
+        {
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "MuOnlineConsole");
+            Directory.CreateDirectory(dir);
+            return Path.Combine(dir, $"collisions_{mapId}.txt");
+        }
+
+        private HashSet<(int X, int Y)> GetOrLoadLearnedCollisions(int mapId)
+        {
+            if (_learnedBlocked.TryGetValue(mapId, out var cached)) return cached;
+
+            var set = new HashSet<(int X, int Y)>();
+            try
+            {
+                string path = LearnedCollisionPath(mapId);
+                if (File.Exists(path))
+                {
+                    foreach (var line in File.ReadAllLines(path))
+                    {
+                        var parts = line.Split(',');
+                        if (parts.Length == 2 && int.TryParse(parts[0], out int x) && int.TryParse(parts[1], out int y))
+                        {
+                            set.Add((x, y));
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // ignore a broken cache
+            }
+
+            _learnedBlocked[mapId] = set;
+            return set;
+        }
+
+        /// <summary>Collision cells learned for a map (used to draw them on the map overlay).</summary>
+        public IReadOnlyCollection<(int X, int Y)> GetLearnedCollisions(int mapId)
+            => GetOrLoadLearnedCollisions(mapId).ToList();
+
+        private void LearnCollision(int mapId, int x, int y)
+        {
+            var set = GetOrLoadLearnedCollisions(mapId);
+            if (!set.Add((x, y))) return;
+
+            try
+            {
+                File.AppendAllText(LearnedCollisionPath(mapId), $"{x},{y}{Environment.NewLine}");
+            }
+            catch
+            {
+                // ignore write errors
+            }
+
+            _logger.LogInformation("🧱 Learned collision at ({X},{Y}) on map {Map}", x, y, mapId);
+            _viewModel.AddLogMessage($"🧱 Colisión aprendida en ({x},{y}).", LogLevel.Debug);
+            _viewModel.InvalidateTerrainOverlay(mapId);
+        }
 
         private TerrainMap? GetTerrain()
         {
@@ -665,6 +759,9 @@ namespace MuOnlineConsole.Client
 
         private async Task WalkPathAsync(byte targetX, byte targetY)
         {
+            // Note: the cancel flag is NOT reset here. A queued walk must not undo a cancel; it is
+            // cleared when the user starts a new action (walkto/engage/map click/farm/follow).
+
             // Only one walk sequence at a time; the server rejects overlapping walk requests.
             if (!await _walkGate.WaitAsync(4000))
             {
@@ -702,6 +799,11 @@ namespace MuOnlineConsole.Client
                     blockedCells.Add((occupied.PositionX, occupied.PositionY));
                 }
             }
+
+            foreach (var learned in GetOrLoadLearnedCollisions(_characterState.MapId))
+            {
+                blockedCells.Add(learned);
+            }
             bool triedStandCell = false;
             int consecutiveFailures = 0;
             var started = DateTime.UtcNow;
@@ -712,6 +814,14 @@ namespace MuOnlineConsole.Client
             {
                 for (int iteration = 0; iteration < 500; iteration++)
                 {
+                    if (_cancelMovement)
+                    {
+                        _cancelMovement = false;
+                        _logger.LogInformation("⏹️ Walk cancelled by user.");
+                        _viewModel.AddLogMessage("⏹️ Caminata cancelada.", LogLevel.Information);
+                        break;
+                    }
+
                     if ((DateTime.UtcNow - started).TotalSeconds > 120)
                     {
                         _viewModel.AddLogMessage("🧭 Walk timeout; stopping.", LogLevel.Warning);
@@ -797,6 +907,7 @@ namespace MuOnlineConsole.Client
                         if (failures[destination] >= 2)
                         {
                             blockedCells.Add(destination);
+                            LearnCollision(_characterState.MapId, destination.X, destination.Y);
                         }
 
                         _logger.LogWarning("🧭 Step blocked at ({X},{Y}) dir {Dir}; re-routing (cell failures: {Count}).",
@@ -835,6 +946,17 @@ namespace MuOnlineConsole.Client
                             }
 
                             _viewModel.AddLogMessage($"🧭 Trabado en ({startX},{startY}): ninguna dirección funciona.", LogLevel.Warning);
+
+                            // Last resort: relog. The server puts the character back on a valid tile and
+                            // the reconnect loop re-selects it; being stuck is worse than a quick reconnect.
+                            if ((DateTime.UtcNow - _lastStuckRelogAt).TotalSeconds > 30)
+                            {
+                                _lastStuckRelogAt = DateTime.UtcNow;
+                                _logger.LogWarning("🔌 Stuck at ({X},{Y}); forcing reconnect to unstick.", startX, startY);
+                                _viewModel.AddLogMessage("🔌 Destrabando: reconectando...", LogLevel.Warning);
+                                _ = _connectionManager.DisconnectAsync();
+                            }
+
                             break;
                         }
                     }
@@ -861,6 +983,12 @@ namespace MuOnlineConsole.Client
             {
                 for (int step = 0; step < 120; step++)
                 {
+                    if (_cancelMovement)
+                    {
+                        _cancelMovement = false;
+                        break;
+                    }
+
                     if (!IsInGame) break;
                     int dx = targetX - _characterState.PositionX;
                     int dy = targetY - _characterState.PositionY;
@@ -1501,6 +1629,7 @@ namespace MuOnlineConsole.Client
 
         private async Task HandleEngageCommandAsync(string[] args)
         {
+            _cancelMovement = false;
             if (!IsInGame) { _viewModel.AddLogMessage("Cannot attack - not in game.", LogLevel.Warning); return; }
             if (args.Length != 1 || !ushort.TryParse(args[0], out ushort id))
             {
@@ -1757,7 +1886,17 @@ namespace MuOnlineConsole.Client
         public async Task MapClickAsync(byte tileX, byte tileY)
         {
             if (!IsInGame) { _viewModel.AddLogMessage("Cannot move - not in game.", LogLevel.Warning); return; }
-            if (_isWalking) { _viewModel.AddLogMessage("🚶 Already walking; ignoring click.", LogLevel.Debug); return; }
+
+            if (_isWalking)
+            {
+                _cancelMovement = true;
+                for (int i = 0; i < 40 && _isWalking; i++)
+                {
+                    await Task.Delay(50);
+                }
+            }
+
+            _cancelMovement = false;
 
             // 1) Item (or zen) under the click: walk next to it and pick it up.
             var item = _scopeManager.GetScopeItems(ScopeObjectType.Item)
@@ -2245,6 +2384,7 @@ namespace MuOnlineConsole.Client
 
         private void StartFarm()
         {
+            _cancelMovement = false;
             if (_farmCts != null)
             {
                 _viewModel.AddLogMessage("🌾 Farm is already running.", LogLevel.Warning);
@@ -2399,6 +2539,7 @@ namespace MuOnlineConsole.Client
 
         private void StartFollow(string target)
         {
+            _cancelMovement = false;
             if (!IsInGame) { _viewModel.AddLogMessage("Cannot follow - not in game.", LogLevel.Warning); return; }
             if (_followCts != null) StopFollow();
             if (_farmCts != null) StopFarm();

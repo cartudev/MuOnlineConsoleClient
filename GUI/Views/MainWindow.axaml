@@ -746,6 +746,10 @@
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
+                                <Button Content="⏹ Parar" Padding="10,4"
+                                        Command="{Binding StopAllCommand}"
+                                        Background="#B03A3A" Foreground="White"
+                                        CornerRadius="4"/>
                                 <ToggleButton Content="Paredes" Padding="8,4"
                                               IsChecked="{Binding ShowWalls, Mode=OneWay}"
                                               Command="{Binding ToggleWallsCommand}"/>
@@ -836,9 +840,11 @@
                                         ClipToBounds="True">
                                     <Grid x:Name="MapRootGrid"
                                           PointerPressed="OnMapPointerPressed"
+                                          Background="Transparent"
                                           Cursor="Hand">
                                         <!-- Map Base Image -->
-                                        <Image Source="avares://MuOnlineConsole/Assets/Maps/Lorencia.webp"
+                                        <Image x:Name="MapBaseImage"
+                                               Source="avares://MuOnlineConsole/Assets/Maps/Lorencia.webp"
                                                Width="{Binding MapWidth}"
                                                Height="{Binding MapHeight}"
                                                Margin="{Binding CanvasMargin}"
@@ -854,42 +860,15 @@
                                                Margin="{Binding CanvasMargin}"
                                                Stretch="Fill"
                                                RenderOptions.BitmapInterpolationMode="None"
-                                               Opacity="0.55"
+                                               Opacity="0.65"
                                                IsHitTestVisible="False"/>
 
-                                        <!-- Map Grid Lines -->
+                                        <!-- Map Grid Lines: one line per tile -->
                                         <Canvas Width="{Binding MapWidth}"
-                                                Height="{Binding MapHeight}">
-                                            <Canvas.Background>
-                                                <DrawingBrush TileMode="Tile" Stretch="None" DestinationRect="0,0,50,50">
-                                                <DrawingBrush.Drawing>
-                                                    <DrawingGroup>
-
-                                                    <!-- full‑cell transparent background -->
-                                                    <GeometryDrawing Brush="Transparent">
-                                                        <GeometryDrawing.Geometry>
-                                                        <RectangleGeometry Rect="0,0,50,50"/>
-                                                        </GeometryDrawing.Geometry>
-                                                    </GeometryDrawing>
-
-                                                    <!-- accent grid lines -->
-                                                    <GeometryDrawing Brush="Transparent">
-                                                        <GeometryDrawing.Pen>
-                                                        <Pen Brush="{DynamicResource ThemeAccentBrush}" Thickness="0.5"/>
-                                                        </GeometryDrawing.Pen>
-                                                        <GeometryDrawing.Geometry>
-                                                        <GeometryGroup>
-                                                            <LineGeometry StartPoint="0,0" EndPoint="50,0"/>
-                                                            <LineGeometry StartPoint="0,0" EndPoint="0,50"/>
-                                                        </GeometryGroup>
-                                                        </GeometryDrawing.Geometry>
-                                                    </GeometryDrawing>
-
-                                                    </DrawingGroup>
-                                                </DrawingBrush.Drawing>
-                                                </DrawingBrush>
-                                            </Canvas.Background>
-                                        </Canvas>
+                                                Height="{Binding MapHeight}"
+                                                Margin="{Binding CanvasMargin}"
+                                                Background="{Binding MapGridBrush}"
+                                                IsHitTestVisible="False"/>
                                         
                                         <!-- Map Base Image -->
                                         <ItemsControl ItemsSource="{Binding MapObjects}">

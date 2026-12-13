@@ -71,10 +71,12 @@ namespace MuOnlineConsole
 
                 // Create the main window and view model
                 var viewModel = new MainWindowViewModel(AppLoggerFactory, AppSettings);
-                desktop.MainWindow = new MainWindow
+                var mainWindow = new MainWindow
                 {
                     DataContext = viewModel
                 };
+                mainWindow.SetLogger(mainLogger);
+                desktop.MainWindow = mainWindow;
 
                 // Initialize the client within the view model
                 viewModel.InitializeClient();

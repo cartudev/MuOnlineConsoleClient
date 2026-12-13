@@ -159,7 +159,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         private double _mapScale = 2.1;
         [ObservableProperty] private double _mapOffsetX = 0;
         [ObservableProperty] private double _mapOffsetY = 0;
-        private const double MaxMapScale = 8.0; // higher scales allocate huge textures and can crash the renderer
+        private const double MaxMapScale = 16.0; // higher scales allocate huge textures and can crash the renderer
         private const double MinMapScale = 0.5;
         private const double ScaleStep = 1.2;
 
@@ -376,7 +376,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                 _settings = settings ?? throw new ArgumentNullException(nameof(settings));
                 _characterState = new CharacterState(_loggerFactory);
                 _scopeManager = new ScopeManager(_loggerFactory, _characterState);
-                _inventoryScale = Math.Clamp(_settings.InventoryScale <= 0 ? 1.0 : _settings.InventoryScale, 0.5, 2.0);
+                _inventoryScale = Math.Clamp(_settings.InventoryScale <= 0 ? 1.0 : _settings.InventoryScale, 0.5, 3.0);
             }
         }
 
@@ -544,6 +544,19 @@ namespace MuOnlineConsole.GUI.ViewModels
                     AddLogMessage("Character list received, but no characters found on the account.", LogLevel.Warning);
                 }
 
+            });
+        }
+
+        /// <summary>Rebuilds the wall overlay after a new collision was learned.</summary>
+        public void InvalidateTerrainOverlay(int mapId)
+        {
+            Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (_terrainOverlayMapId == mapId)
+                {
+                    _terrainOverlayMapId = -1;
+                    RefreshTerrainOverlay();
+                }
             });
         }
 
@@ -1106,12 +1119,14 @@ namespace MuOnlineConsole.GUI.ViewModels
                 var bitmap = new WriteableBitmap(new PixelSize(256, 256), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
                 var buffer = new byte[256 * 256 * 4];
 
+                var learned = _client?.GetLearnedCollisions(mapId)?.ToHashSet() ?? new HashSet<(int X, int Y)>();
+
                 for (int y = 0; y < 256; y++)
                 {
                     int row = 255 - y; // The map view flips Y.
                     for (int x = 0; x < 256; x++)
                     {
-                        if (terrain.IsWalkable(x, y))
+                        if (terrain.IsWalkable(x, y) && !learned.Contains((x, y)))
                         {
                             continue;
                         }
@@ -1235,8 +1250,45 @@ namespace MuOnlineConsole.GUI.ViewModels
         {
             OnPropertyChanged(nameof(MapWidth));
             OnPropertyChanged(nameof(MapHeight));
+            _mapGridBrush = BuildMapGridBrush(newValue);
+            OnPropertyChanged(nameof(MapGridBrush));
             UpdateAllMapObjectScales();
             CalculateCanvasMargin();
+        }
+
+        private IBrush _mapGridBrush = BuildMapGridBrush(2.1);
+
+        /// <summary>Grid brush with one line per map tile (every 5 tiles when zoomed out).</summary>
+        public IBrush MapGridBrush => _mapGridBrush;
+
+        private static IBrush BuildMapGridBrush(double scale)
+        {
+            double cell = Math.Max(6.0, scale * (scale < 4 ? 5 : 1));
+            var group = new DrawingGroup();
+            group.Children.Add(new GeometryDrawing
+            {
+                Brush = Brushes.Transparent,
+                Geometry = new RectangleGeometry(new Rect(0, 0, cell, cell))
+            });
+            group.Children.Add(new GeometryDrawing
+            {
+                Pen = new Pen(new SolidColorBrush(Color.Parse("#50FFD24A")), 0.6),
+                Geometry = new GeometryGroup
+                {
+                    Children =
+                    {
+                        new LineGeometry(new Point(0, 0), new Point(cell, 0)),
+                        new LineGeometry(new Point(0, 0), new Point(0, cell))
+                    }
+                }
+            });
+
+            return new DrawingBrush(group)
+            {
+                TileMode = TileMode.Tile,
+                Stretch = Stretch.None,
+                DestinationRect = new RelativeRect(0, 0, cell, cell, RelativeUnit.Absolute)
+            };
         }
 
         /// <summary>
@@ -1580,7 +1632,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         public void ZoomInventoryBy(double factor)
         {
             if (factor <= 0 || double.IsNaN(factor)) return;
-            InventoryScale = Math.Clamp(InventoryScale * factor, 0.5, 2.0);
+            InventoryScale = Math.Clamp(InventoryScale * factor, 0.5, 3.0);
         }
 
         [RelayCommand]
@@ -1708,6 +1760,9 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty] private bool _showWalls = true;
 
         [RelayCommand]
+        private Task StopAll() => SendCommandAsync("stop");
+
+        [RelayCommand]
         private void ToggleWalls()
         {
             ShowWalls = !ShowWalls;
@@ -1788,7 +1843,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         }
 
         [RelayCommand]
-        private void ZoomInventoryIn() => InventoryScale = Math.Min(2.0, Math.Round(InventoryScale + 0.15, 2));
+        private void ZoomInventoryIn() => InventoryScale = Math.Min(3.0, Math.Round(InventoryScale + 0.15, 2));
 
         [RelayCommand]
         private void ZoomInventoryOut() => InventoryScale = Math.Max(0.5, Math.Round(InventoryScale - 0.15, 2));

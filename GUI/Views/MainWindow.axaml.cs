@@ -536,6 +536,14 @@ namespace MuOnlineConsole.GUI.Views
         private void OnWindowKeyDown(object? sender, KeyEventArgs e)
         {
             if (DataContext is not MainWindowViewModel vm) return;
+
+            if (e.Key == Key.Escape && !vm.IsScopeMenuOpen)
+            {
+                vm.StopAllCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+
             if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
 
             if (e.Key is Key.OemPlus or Key.Add)
@@ -661,20 +669,35 @@ namespace MuOnlineConsole.GUI.Views
             if (sender is not Control mapRoot) return;
 
             var point = e.GetPosition(mapRoot);
-            var margin = vm.CanvasMargin;
-            double mapX = point.X - margin.Left;
-            double mapY = point.Y - margin.Top;
+            var mapImage = this.FindControl<Image>("MapBaseImage");
+            if (mapImage == null || mapImage.Bounds.Width <= 1 || mapImage.Bounds.Height <= 1) return;
+
+            // Use the real rendered geometry of the map image (accounts for margins, scroll and
+            // any transform), instead of assuming where the image starts.
+            var origin = mapImage.TranslatePoint(new Point(0, 0), mapRoot) ?? new Point(0, 0);
+            double relX = (point.X - origin.X) / mapImage.Bounds.Width;
+            double relY = (point.Y - origin.Y) / mapImage.Bounds.Height;
+            if (relX < 0 || relX > 1 || relY < 0 || relY > 1)
+            {
+                Console.WriteLine($"[MAPCLICK] outside map rel=({relX:F3},{relY:F3})");
+                return;
+            }
+
+            int tileX = Math.Clamp((int)Math.Floor(relX * 256), 0, 255);
+            int tileY = Math.Clamp(255 - (int)Math.Floor(relY * 256), 0, 255);
             double scale = vm.MapScale;
-            if (scale <= 0.01) return;
 
-            int tileX = (int)Math.Round(mapX / scale);
-            int tileY = 255 - (int)Math.Round(mapY / scale);
-            if (tileX is < 0 or > 255 || tileY is < 0 or > 255) return;
+            _logger?.LogInformation("MAPCLICK point=({X:F1},{Y:F1}) scale={S:F2} -> tile=({TX},{TY})",
+                point.X, point.Y, scale, tileX, tileY);
 
-            _logger?.LogDebug("Map click at ({X:F1},{Y:F1}) -> tile ({TX},{TY})", point.X, point.Y, tileX, tileY);
-
-            var row = vm.FindScopeItemAt(tileX, tileY)
-                ?? new ScopeItemViewModel { X = (byte)tileX, Y = (byte)tileY, Kind = "Destino", Name = $"({tileX},{tileY})" };
+            var row = vm.FindScopeItemAt(tileX, tileY);
+            Console.WriteLine($"[MAPCLICK] point=({point.X:F1},{point.Y:F1}) origin=({origin.X:F1},{origin.Y:F1}) size=({mapImage.Bounds.Width:F1}x{mapImage.Bounds.Height:F1}) tile=({tileX},{tileY}) row={(row == null ? "none" : row.Kind + ":" + row.Name)}");
+            if (row == null)
+            {
+                // Empty tile: walk directly (the menu is only for actionable objects).
+                _ = vm.SendCommandAsync($"walkto {tileX} {tileY}");
+                return;
+            }
 
             ShowScopeMenu(vm, row, mapRoot, point);
         }

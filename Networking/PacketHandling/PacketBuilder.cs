@@ -465,6 +465,20 @@ namespace MuOnlineConsole.Networking.PacketHandling
         }
 
         /// <summary>
+        /// Builds a "close NPC dialog" request (C1 03 31).
+        /// </summary>
+        public static int BuildCloseNpcDialogPacket(IBufferWriter<byte> writer)
+        {
+            const int length = 3;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = length;
+            span[2] = 0x31;
+            return length;
+        }
+
+        /// <summary>
         /// Builds a warehouse (vault) open request. Season 6 uses C3 03 81.
         /// </summary>
         public static int BuildWarehouseRequestPacket(IBufferWriter<byte> writer)

@@ -474,6 +474,10 @@ namespace MuOnlineConsole.Networking.Services
             }
         }
 
+        /// <summary>Closes the currently open NPC dialog.</summary>
+        public Task SendCloseNpcDialogAsync()
+            => SendSimpleAsync("CloseNpcDialog", w => PacketBuilder.BuildCloseNpcDialogPacket(w));
+
         /// <summary>Opens the warehouse (vault) window.</summary>
         public Task SendWarehouseRequestAsync()
             => SendSimpleAsync("WarehouseRequest", w => PacketBuilder.BuildWarehouseRequestPacket(w));
