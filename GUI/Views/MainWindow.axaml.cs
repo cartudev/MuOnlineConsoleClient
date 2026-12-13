@@ -1,6 +1,7 @@
 using Avalonia; // Needed for Size, AvaloniaPropertyChangedEventArgs, BindingPriority
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using MuOnlineConsole.GUI.ViewModels;
 using Microsoft.Extensions.Logging; // Needed for ILogger
@@ -82,9 +83,27 @@ namespace MuOnlineConsole.GUI.Views
                 }
             };
 
+            // Ctrl +/- zoom
+            this.AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
+
             // Hook Loaded event to find controls and perform post-load setup
             this.Loaded += (s, e) =>
             {
+                var mapRoot = this.FindControl<Control>("MapRootGrid");
+                if (mapRoot != null)
+                {
+                    mapRoot.PointerWheelChanged += OnMapPointerWheel;
+                    mapRoot.PointerReleased += (_, _) => _lastPinchScale = 1.0;
+                    try
+                    {
+                        mapRoot.AddHandler(Gestures.PinchEvent, OnMapPinch, RoutingStrategies.Bubble, handledEventsToo: true);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.LogDebug(ex, "Pinch gestures not available on this platform.");
+                    }
+                }
+
                 _logScrollViewer = this.FindControl<ScrollViewer>("LogScrollViewer");
                 if (_logScrollViewer != null)
                 {
@@ -106,6 +125,131 @@ namespace MuOnlineConsole.GUI.Views
                     Dispatcher.UIThread.InvokeAsync(SimulateClientSizeChanged, DispatcherPriority.Background);
                 }
             };
+        }
+
+        private double _lastPinchScale = 1.0;
+
+        private void OnInventoryItemPointerPressed(object? sender, PointerPressedEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
+            if (sender is not Control control || control.DataContext is not InventorySlotViewModel slot || !slot.HasItem) return;
+
+            var point = e.GetCurrentPoint(control);
+            bool isRight = point.Properties.IsRightButtonPressed;
+            bool isDouble = e.ClickCount >= 2;
+
+            if (isRight || !isDouble)
+            {
+                e.Handled = true;
+                ShowInventoryMenu(vm, control, slot, isEquipped: false);
+            }
+            else
+            {
+                e.Handled = true;
+                _ = vm.SendCommandAsync($"equip {slot.Slot}");
+            }
+        }
+
+        private void OnEquippedItemPointerPressed(object? sender, PointerPressedEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
+            if (sender is not Control control || control.DataContext is not InventorySlotViewModel slot || !slot.HasItem) return;
+
+            var point = e.GetCurrentPoint(control);
+            bool isRight = point.Properties.IsRightButtonPressed;
+            if (isRight || e.ClickCount < 2)
+            {
+                e.Handled = true;
+                ShowInventoryMenu(vm, control, slot, isEquipped: true);
+            }
+            else
+            {
+                e.Handled = true;
+                _ = vm.SendCommandAsync($"unequip {slot.Slot}");
+            }
+        }
+
+        private void ShowInventoryMenu(MainWindowViewModel vm, Control anchor, InventorySlotViewModel slot, bool isEquipped)
+        {
+            var flyout = new MenuFlyout();
+
+            if (isEquipped)
+            {
+                var unequip = new MenuItem { Header = "Unequip" };
+                unequip.Click += (_, _) => _ = vm.SendCommandAsync($"unequip {slot.Slot}");
+                flyout.Items.Add(unequip);
+            }
+            else
+            {
+                var equip = new MenuItem { Header = "Equip" };
+                equip.Click += (_, _) => _ = vm.SendCommandAsync($"equip {slot.Slot}");
+                flyout.Items.Add(equip);
+
+                var use = new MenuItem { Header = "Use" };
+                use.Click += (_, _) => _ = vm.SendCommandAsync($"use {slot.Slot}");
+                flyout.Items.Add(use);
+
+                var drop = new MenuItem { Header = "Drop" };
+                drop.Click += (_, _) => _ = vm.SendCommandAsync($"drop {slot.Slot}");
+                flyout.Items.Add(drop);
+            }
+
+            flyout.ShowAt(anchor);
+        }
+
+        private void OnWindowKeyDown(object? sender, KeyEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
+            if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
+
+            if (e.Key is Key.OemPlus or Key.Add)
+            {
+                vm.ZoomInMapCommand.Execute(null);
+                e.Handled = true;
+            }
+            else if (e.Key is Key.OemMinus or Key.Subtract)
+            {
+                vm.ZoomOutMapCommand.Execute(null);
+                e.Handled = true;
+            }
+        }
+
+        private void OnMapPointerWheel(object? sender, PointerWheelEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
+            if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
+
+            e.Handled = true;
+            if (e.Delta.Y > 0) vm.ZoomInMapCommand.Execute(null);
+            else if (e.Delta.Y < 0) vm.ZoomOutMapCommand.Execute(null);
+        }
+
+        private void OnMapPinch(object? sender, PinchEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
+            if (e.Scale <= 0) return;
+
+            e.Handled = true;
+            double ratio = e.Scale / _lastPinchScale;
+            _lastPinchScale = e.Scale;
+            vm.MapScale = Math.Clamp(vm.MapScale * ratio, 0.5, 30.0);
+        }
+
+        /// <summary>
+        /// Handles a click on the map: converts it to a tile and asks the ViewModel to walk/attack there.
+        /// </summary>
+        private void OnMapPointerPressed(object? sender, PointerPressedEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
+            if (sender is not Control mapRoot) return;
+
+            var point = e.GetPosition(mapRoot);
+            var margin = vm.CanvasMargin;
+            double mapX = point.X - margin.Left;
+            double mapY = point.Y - margin.Top;
+
+            _logger?.LogDebug("Map click at ({X:F1},{Y:F1}) -> map image ({MX:F1},{MY:F1})", point.X, point.Y, mapX, mapY);
+            vm.HandleMapClick(mapX, mapY);
         }
 
         /// <summary>

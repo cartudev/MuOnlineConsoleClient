@@ -406,39 +406,95 @@
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
                                     <StackPanel Spacing="8">
                                         <TextBlock Text="{Binding InventorySummary}" Foreground="{StaticResource ThemeAccentBrush}" FontWeight="SemiBold"/>
-                                        <ItemsControl ItemsSource="{Binding InventorySlots}">
+                                        <TextBlock Text="Equipped" FontWeight="SemiBold" Foreground="{StaticResource ThemeLightBrush}"/>
+                                        <ItemsControl ItemsSource="{Binding EquippedSlots}">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate>
-                                                    <UniformGrid Columns="8"/>
+                                                    <UniformGrid Columns="6"/>
                                                 </ItemsPanelTemplate>
                                             </ItemsControl.ItemsPanel>
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate DataType="vm:InventorySlotViewModel">
-                                                    <Border Width="62" Height="62"
+                                                    <Border Width="62" Height="54"
                                                             Margin="2"
+                                                            PointerPressed="OnEquippedItemPointerPressed"
                                                             Background="{Binding Background}"
-                                                            BorderBrush="#22FFFFFF"
+                                                            BorderBrush="#224FA3FF"
                                                             BorderThickness="1"
                                                             CornerRadius="4"
                                                             ToolTip.Tip="{Binding ToolTip}">
-                                                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="2">
-                                                            <TextBlock Text="{Binding Name}"
-                                                                       FontSize="10"
-                                                                       MaxWidth="58"
-                                                                       TextAlignment="Center"
-                                                                       TextWrapping="Wrap"
-                                                                       Foreground="{Binding Foreground}"/>
-                                                            <TextBlock Text="{Binding LevelText}"
-                                                                       FontSize="9"
-                                                                       TextAlignment="Center"
-                                                                       TextWrapping="Wrap"
-                                                                       MaxWidth="58"
-                                                                       Foreground="#FFD24A"/>
+                                                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="1">
+                                                            <TextBlock Text="{Binding SlotLabel}" FontSize="8" Foreground="#99FFFFFF" HorizontalAlignment="Center"/>
+                                                            <TextBlock Text="{Binding Name}" FontSize="9" MaxWidth="58" TextAlignment="Center" TextWrapping="Wrap" Foreground="{Binding Foreground}"/>
                                                         </StackPanel>
                                                     </Border>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
+                                        <TextBlock Text="Inventory" FontWeight="SemiBold" Foreground="{StaticResource ThemeLightBrush}"/>
+                                        <Border Width="{Binding InventoryGridWidth}" Height="{Binding InventoryGridHeight}"
+                                                Background="#0AFFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="4">
+                                            <Canvas Width="{Binding InventoryGridWidth}" Height="{Binding InventoryGridHeight}">
+                                                <Canvas.Background>
+                                                    <DrawingBrush TileMode="Tile" Stretch="None" DestinationRect="0,0,62,62">
+                                                        <DrawingBrush.Drawing>
+                                                            <DrawingGroup>
+                                                                <GeometryDrawing Brush="Transparent">
+                                                                    <GeometryDrawing.Geometry><RectangleGeometry Rect="0,0,62,62"/></GeometryDrawing.Geometry>
+                                                                </GeometryDrawing>
+                                                                <GeometryDrawing Brush="Transparent">
+                                                                    <GeometryDrawing.Pen><Pen Brush="#22FFFFFF" Thickness="1"/></GeometryDrawing.Pen>
+                                                                    <GeometryDrawing.Geometry>
+                                                                        <GeometryGroup>
+                                                                            <LineGeometry StartPoint="0,0" EndPoint="62,0"/>
+                                                                            <LineGeometry StartPoint="0,0" EndPoint="0,62"/>
+                                                                        </GeometryGroup>
+                                                                    </GeometryDrawing.Geometry>
+                                                                </GeometryDrawing>
+                                                            </DrawingGroup>
+                                                        </DrawingBrush.Drawing>
+                                                    </DrawingBrush>
+                                                </Canvas.Background>
+                                                <ItemsControl ItemsSource="{Binding InventorySlots}"
+                                                              Width="{Binding InventoryGridWidth}"
+                                                              Height="{Binding InventoryGridHeight}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate><Canvas/></ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.Styles>
+                                                        <Style Selector="ItemsControl > ContentPresenter">
+                                                            <Setter Property="Canvas.Left" Value="{Binding X}"/>
+                                                            <Setter Property="Canvas.Top" Value="{Binding Y}"/>
+                                                        </Style>
+                                                    </ItemsControl.Styles>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate DataType="vm:InventorySlotViewModel">
+                                                            <Border Width="{Binding Width}" Height="{Binding Height}"
+                                                                    Margin="2"
+                                                                    PointerPressed="OnInventoryItemPointerPressed"
+                                                                    Background="{Binding Background}"
+                                                                    BorderBrush="#22FFFFFF"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="4"
+                                                                    ToolTip.Tip="{Binding ToolTip}">
+                                                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="2">
+                                                                    <TextBlock Text="{Binding Name}"
+                                                                               FontSize="10"
+                                                                               TextAlignment="Center"
+                                                                               TextWrapping="Wrap"
+                                                                               Foreground="{Binding Foreground}"/>
+                                                                    <TextBlock Text="{Binding LevelText}"
+                                                                               FontSize="9"
+                                                                               TextAlignment="Center"
+                                                                               TextWrapping="Wrap"
+                                                                               Foreground="#FFD24A"/>
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </Canvas>
+                                        </Border>
                                     </StackPanel>
                                 </ScrollViewer>
                             </Border>
@@ -617,6 +673,21 @@
                                     <TextBlock Text="Zoom Out"/>
                                 </StackPanel>
                             </Button>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6"
+                                        HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <ToggleButton Content="Helper" Padding="8,4"
+                                              IsChecked="{Binding HelperEnabled, Mode=OneWay}"
+                                              Command="{Binding ToggleHelperCommand}"/>
+                                <ToggleButton Content="Pickup" Padding="8,4"
+                                              IsChecked="{Binding HelperPickup, Mode=OneWay}"
+                                              Command="{Binding ToggleHelperPickupCommand}"/>
+                                <ToggleButton Content="Pots" Padding="8,4"
+                                              IsChecked="{Binding HelperPotion, Mode=OneWay}"
+                                              Command="{Binding ToggleHelperPotionCommand}"/>
+                                <ToggleButton Content="Roam" Padding="8,4"
+                                              IsChecked="{Binding HelperRoam, Mode=OneWay}"
+                                              Command="{Binding ToggleHelperRoamCommand}"/>
+                            </StackPanel>
                             <TextBlock Grid.Column="3" 
                                        Text="{Binding MapScale, StringFormat='Scale: {0:F1}'}" 
                                        VerticalAlignment="Center" 
@@ -638,6 +709,10 @@
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <Ellipse Width="10" Height="10" Fill="Yellow" VerticalAlignment="Center"/>
                                 <TextBlock Text="You" FontSize="11" Foreground="{StaticResource ThemeLightBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Ellipse Width="10" Height="10" Fill="DodgerBlue" VerticalAlignment="Center"/>
+                                <TextBlock Text="Party" FontSize="11" Foreground="{StaticResource ThemeLightBrush}" VerticalAlignment="Center"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <Ellipse Width="10" Height="10" Fill="White" VerticalAlignment="Center"/>
@@ -678,7 +753,9 @@
                                         BorderThickness="2" 
                                         CornerRadius="4"
                                         ClipToBounds="True">
-                                    <Grid>
+                                    <Grid x:Name="MapRootGrid"
+                                          PointerPressed="OnMapPointerPressed"
+                                          Cursor="Hand">
                                         <!-- Map Base Image -->
                                         <Image Source="avares://MuOnlineConsole/Assets/Maps/Lorencia.webp"
                                                Width="{Binding MapWidth}"
@@ -1101,6 +1178,10 @@
 
                             <!-- DODANY NOWY STACKPANEL DLA STATYSTYK NUMERYCZNYCH -->
                             <StackPanel Margin="0,12,0,0" Spacing="4">
+                                <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,4">
+                                    <TextBlock Grid.Column="0" Text="Level:" FontWeight="Bold" Foreground="{StaticResource ThemeAccentBrush}" Width="80"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding CharLevelDisplay}" FontWeight="Bold" Foreground="{StaticResource ThemeAccentBrush}"/>
+                                </Grid>
                                 <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,0">
                                     <TextBlock Grid.Column="0" Text="Strength:" FontWeight="SemiBold" Foreground="{StaticResource ThemeLightBrush}" Width="80"/>
                                     <TextBlock Grid.Column="1" Text="{Binding CharStrength}" Foreground="{StaticResource ThemeLightBrush}"/>

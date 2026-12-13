@@ -16,13 +16,27 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
         private readonly SimpleLoginClient _client; // Needed for state transitions etc.
         private readonly CharacterService _characterService; // Needed for char list request
         private readonly TargetProtocolVersion _targetVersion; // Store the version locally
+        private readonly CharacterState _characterState; // Needed for store/inventory state
 
-        public MiscGamePacketHandler(ILoggerFactory loggerFactory, SimpleLoginClient client, CharacterService characterService, TargetProtocolVersion targetVersion)
+        public MiscGamePacketHandler(ILoggerFactory loggerFactory, SimpleLoginClient client, CharacterService characterService, TargetProtocolVersion targetVersion, CharacterState characterState)
         {
             _logger = loggerFactory.CreateLogger<MiscGamePacketHandler>();
             _client = client;
             _characterService = characterService;
             _targetVersion = targetVersion; // Store it
+            _characterState = characterState;
+        }
+
+        [PacketHandler(0xF9, 0x01)] // OpenNpcDialog (quest / buff dialogs)
+        public Task HandleOpenNpcDialogAsync(Memory<byte> packet)
+        {
+            try
+            {
+                _logger.LogInformation("📜 NPC dialog opened: {Data}", Convert.ToHexString(packet.Span));
+                _client.ViewModel.AddLogMessage("📜 NPC dialog opened (quest/buff).", LogLevel.Information);
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing OpenNpcDialog."); }
+            return Task.CompletedTask;
         }
 
         [PacketHandler(0x30, PacketRouter.NoSubCode)] // NpcWindowResponse
@@ -44,12 +58,129 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
         {
             try
             {
-                if (packet.Length >= 6)
+                if (packet.Length < 6) return Task.CompletedTask;
+                byte window = packet.Span[4];
+                byte count = packet.Span[5];
+                const int itemSize = 13; // 1 byte slot + 12 bytes item data (Season 6)
+                _characterState.ClearStore();
+                _characterState.StoreWindowType = window;
+                _logger.LogInformation("🛒 Store list: window={Window}, items={Count}", window, count);
+
+                int offset = 6;
+                for (int i = 0; i < count && offset + itemSize <= packet.Length; i++)
                 {
-                    _logger.LogInformation("🛒 Store list: window={Window}, items={Count}", packet.Span[4], packet.Span[5]);
+                    byte slot = packet.Span[offset];
+                    var itemData = packet.Slice(offset + 1, 12).ToArray();
+                    _characterState.AddStoreItem(slot, itemData);
+                    string name = ItemDatabase.GetItemName(itemData) ?? "Unknown item";
+                    _logger.LogInformation("STORE slot={Slot} item={Item}", slot, name);
+                    offset += itemSize;
                 }
             }
             catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing StoreItemList."); }
+            return Task.CompletedTask;
+        }
+
+        [PacketHandler(0x32, 0xFF)] // NpcItemBuyFailed
+        public Task HandleNpcItemBuyFailedAsync(Memory<byte> packet)
+        {
+            _logger.LogWarning("🛒 Buy from NPC failed.");
+            _client.ViewModel.AddLogMessage("🛒 Buy failed (not enough zen or invalid slot).", LogLevel.Warning);
+            return Task.CompletedTask;
+        }
+
+        [PacketHandler(0x24, PacketRouter.NoSubCode)] // ItemMoved / ItemMoveRequestFailed
+        public Task HandleItemMovedAsync(Memory<byte> packet)
+        {
+            try
+            {
+                if (packet.Length < 4) return Task.CompletedTask;
+                if (packet.Span[3] == 0xFF)
+                {
+                    _characterState.ApplyItemMoveFailed();
+                    _logger.LogWarning("📦 Item move request failed.");
+                    _client.ViewModel.AddLogMessage("📦 Item move failed.", LogLevel.Warning);
+                    _client.ViewModel.UpdateInventoryDisplay();
+                    return Task.CompletedTask;
+                }
+                byte storage = packet.Span[3];
+                byte slot = packet.Length > 4 ? packet.Span[4] : (byte)0;
+                var itemData = packet.Length > 5 ? packet.Slice(5).ToArray() : Array.Empty<byte>();
+                string itemName = itemData.Length > 0 ? (ItemDatabase.GetItemName(itemData) ?? "item") : "item";
+                _characterState.ApplyItemMoved(storage, slot, itemData);
+                _logger.LogInformation("📦 Item moved to storage {Storage} slot {Slot}: {Item}.", storage, slot, itemName);
+                _client.ViewModel.AddLogMessage($"📦 Moved {itemName} -> slot {slot}.", LogLevel.Information);
+                _client.ViewModel.UpdateInventoryDisplay();
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing ItemMoved."); }
+            return Task.CompletedTask;
+        }
+
+        [PacketHandler(0x23, PacketRouter.NoSubCode)] // ItemDropResponse
+        public Task HandleItemDropResponseAsync(Memory<byte> packet)
+        {
+            try
+            {
+                if (packet.Length < 5) return Task.CompletedTask;
+                bool success = packet.Span[3] != 0;
+                byte slot = packet.Span[4];
+                if (success)
+                {
+                    _characterState.RemoveInventoryItem(slot);
+                    _logger.LogInformation("🗑️ Item dropped from slot {Slot}.", slot);
+                    _client.ViewModel.AddLogMessage($"🗑️ Dropped item from slot {slot}.", LogLevel.Information);
+                }
+                else
+                {
+                    _logger.LogWarning("🗑️ Drop failed for slot {Slot}.", slot);
+                    _client.ViewModel.AddLogMessage($"🗑️ Drop failed for slot {slot}.", LogLevel.Warning);
+                }
+                _client.ViewModel.UpdateInventoryDisplay();
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing ItemDropResponse."); }
+            return Task.CompletedTask;
+        }
+
+        [PacketHandler(0x28, PacketRouter.NoSubCode)] // ItemRemoved
+        public Task HandleItemRemovedAsync(Memory<byte> packet)
+        {
+            try
+            {
+                if (packet.Length < 4) return Task.CompletedTask;
+                byte slot = packet.Span[3];
+                _characterState.RemoveInventoryItem(slot);
+                _client.ViewModel.UpdateInventoryDisplay();
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing ItemRemoved."); }
+            return Task.CompletedTask;
+        }
+
+        [PacketHandler(0xBF, 0x20)] // InventoryItemEquipResult
+        public Task HandleInventoryItemEquipResultAsync(Memory<byte> packet)
+        {
+            try
+            {
+                if (packet.Length < 6) return Task.CompletedTask;
+                byte slot = packet.Span[4];
+                byte result = packet.Span[5];
+                _logger.LogInformation("🧥 Equip result slot {Slot}: {Result}.", slot, result);
+                _client.ViewModel.AddLogMessage($"🧥 Equip slot {slot} -> {(result == 0 ? "ok" : $"failed ({result})")}.", result == 0 ? LogLevel.Information : LogLevel.Warning);
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing InventoryItemEquipResult."); }
+            return Task.CompletedTask;
+        }
+
+        [PacketHandler(0x29, PacketRouter.NoSubCode)] // ConsumeItemWithEffect
+        public Task HandleConsumeItemWithEffectAsync(Memory<byte> packet)
+        {
+            try
+            {
+                if (packet.Length < 6) return Task.CompletedTask;
+                byte type = packet.Span[3];
+                ushort seconds = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(packet.Span.Slice(4, 2));
+                _logger.LogInformation("🧪 Consumed item type {Type}, effect {Seconds}s.", type, seconds);
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing ConsumeItemWithEffect."); }
             return Task.CompletedTask;
         }
 

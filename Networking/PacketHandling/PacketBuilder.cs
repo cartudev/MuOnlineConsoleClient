@@ -284,6 +284,247 @@ namespace MuOnlineConsole.Networking.PacketHandling
             return packetSize; // Return the size of the packet
         }
 
+        /// <summary>
+        /// Builds an item move request (C3 24). Used to move items between storages,
+        /// including equipping/unequipping items (Inventory &lt;-&gt; equipment slots).
+        /// </summary>
+        public static int BuildItemMoveRequestPacket(IBufferWriter<byte> writer, byte fromStorage, byte fromSlot, ReadOnlySpan<byte> itemData, byte toStorage, byte toSlot)
+        {
+            const int length = 19;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = length;
+            span[2] = 0x24;
+            span[3] = fromStorage;
+            span[4] = fromSlot;
+            span.Slice(5, 12).Clear();
+            itemData.Slice(0, Math.Min(12, itemData.Length)).CopyTo(span.Slice(5, 12));
+            span[17] = toStorage;
+            span[18] = toSlot;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds an inventory item equip request (C1 BF 20).
+        /// </summary>
+        public static int BuildInventoryItemEquipRequestPacket(IBufferWriter<byte> writer, byte inventorySlot, byte value)
+        {
+            const int length = 6;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = length;
+            span[2] = 0xBF;
+            span[3] = 0x20;
+            span[4] = inventorySlot;
+            span[5] = value;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a consume item request (C3 26), e.g. to drink a potion.
+        /// </summary>
+        public static int BuildConsumeItemRequestPacket(IBufferWriter<byte> writer, byte itemSlot, byte targetSlot = 0xFF, byte fruitUsage = 0)
+        {
+            const int length = 6;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = length;
+            span[2] = 0x26;
+            span[3] = itemSlot;
+            span[4] = targetSlot;
+            span[5] = fruitUsage;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a party invite response (C1 41).
+        /// </summary>
+        public static int BuildPartyInviteResponsePacket(IBufferWriter<byte> writer, bool accepted, ushort requesterId)
+        {
+            const int length = 6;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = length;
+            span[2] = 0x41;
+            span[3] = accepted ? (byte)1 : (byte)0;
+            span[4] = (byte)(requesterId >> 8);
+            span[5] = (byte)(requesterId & 0xFF);
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a party list request (C1 42 00).
+        /// </summary>
+        public static int BuildPartyListRequestPacket(IBufferWriter<byte> writer)
+        {
+            const int length = 4;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = length;
+            span[2] = 0x42;
+            span[3] = 0x00;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a drop item request (C3 23).
+        /// </summary>
+        public static int BuildDropItemRequestPacket(IBufferWriter<byte> writer, byte x, byte y, byte itemSlot)
+        {
+            const int length = 6;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = length;
+            span[2] = 0x23;
+            span[3] = x;
+            span[4] = y;
+            span[5] = itemSlot;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a respawn request after death (C3 04 05 00).
+        /// </summary>
+        public static int BuildRespawnRequestPacket(IBufferWriter<byte> writer)
+        {
+            const int length = 4;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = length;
+            span[2] = 0x05;
+            span[3] = 0x00;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds an inventory request (C3 F3 10) to re-sync the inventory.
+        /// </summary>
+        public static int BuildInventoryRequestPacket(IBufferWriter<byte> writer)
+        {
+            const int length = 4;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = length;
+            span[2] = 0xF3;
+            span[3] = 0x10;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a buy-from-NPC request (C3 32).
+        /// </summary>
+        public static int BuildBuyItemFromNpcRequestPacket(IBufferWriter<byte> writer, byte npcItemSlot)
+        {
+            const int length = 4;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = length;
+            span[2] = 0x32;
+            span[3] = npcItemSlot;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a sell-to-NPC request (C3 33).
+        /// </summary>
+        public static int BuildSellItemToNpcRequestPacket(IBufferWriter<byte> writer, byte inventorySlot)
+        {
+            const int length = 4;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = length;
+            span[2] = 0x33;
+            span[3] = inventorySlot;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a trade request (C3 36) for the given player id.
+        /// </summary>
+        public static int BuildTradeRequestPacket(IBufferWriter<byte> writer, ushort playerId)
+        {
+            const int length = 5;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = length;
+            span[2] = 0x36;
+            span[3] = (byte)(playerId >> 8);
+            span[4] = (byte)(playerId & 0xFF);
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a trade request response (C1 37).
+        /// </summary>
+        public static int BuildTradeRequestResponsePacket(IBufferWriter<byte> writer, bool accepted)
+        {
+            const int length = 4;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = length;
+            span[2] = 0x37;
+            span[3] = accepted ? (byte)1 : (byte)0;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a set-trade-money request (C1 3A).
+        /// </summary>
+        public static int BuildSetTradeMoneyPacket(IBufferWriter<byte> writer, uint amount)
+        {
+            const int length = 8;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = length;
+            span[2] = 0x3A;
+            span[3] = 0x00;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(span.Slice(4, 4), amount);
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a trade button state change request (C1 3C). 1 = checked (accept), 0 = unchecked.
+        /// </summary>
+        public static int BuildTradeButtonStatePacket(IBufferWriter<byte> writer, byte state)
+        {
+            const int length = 4;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = length;
+            span[2] = 0x3C;
+            span[3] = state;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a trade cancel request (C1 3D).
+        /// </summary>
+        public static int BuildTradeCancelPacket(IBufferWriter<byte> writer)
+        {
+            const int length = 4;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = length;
+            span[2] = 0x3D;
+            span[3] = 0x00;
+            return length;
+        }
+
         // --- Connect Server Packet Builders ---
 
         /// <summary>

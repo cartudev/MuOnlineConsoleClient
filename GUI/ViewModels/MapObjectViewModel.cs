@@ -26,6 +26,9 @@ namespace MuOnlineConsole.GUI.ViewModels
         public ushort RawId { get; init; }
         public MapObjectType ObjectType { get; init; }
 
+        /// <summary>Name of the player this marker belongs to, when applicable.</summary>
+        public string? OwnerName { get; set; }
+
         // Original game position
         public byte OriginalX { get; private set; }
         public byte OriginalY { get; private set; }

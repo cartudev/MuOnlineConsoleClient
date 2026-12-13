@@ -42,6 +42,11 @@ namespace MuOnlineConsole.Client
         private bool _isWalking = false;
         private CancellationTokenSource? _farmCts;
         private CancellationTokenSource? _cancellationTokenSource;
+        private bool _autoReconnect = true;
+        private volatile bool _reconnectRunning;
+        private string? _lastCharacterName;
+        private volatile bool _disposing;
+        private DateTime _lastPacketAt = DateTime.UtcNow;
         private readonly Dictionary<byte, byte> _serverDirectionMap;
 
         public MainWindowViewModel ViewModel => _viewModel;
@@ -51,6 +56,12 @@ namespace MuOnlineConsole.Client
         public bool IsConnected => _connectionManager.IsConnected;
         public bool LastPickupSucceeded { get; set; } = false;
         public bool PickupHandled { get; set; } = false;
+
+        /// <summary>When true, incoming trade requests are accepted automatically (the confirm button still has to be pressed).</summary>
+        public bool TradeAutoAccept { get; set; } = true;
+
+        /// <summary>When true, incoming party invites are accepted automatically.</summary>
+        public bool PartyAutoAccept { get; set; } = true;
 
 
         public SimpleLoginClient(ILoggerFactory loggerFactory, MuOnlineSettings settings, MainWindowViewModel viewModel, CharacterState characterState, ScopeManager scopeManager)
@@ -87,6 +98,7 @@ namespace MuOnlineConsole.Client
             StartFileCommandWatcher();
             _cancellationTokenSource = new CancellationTokenSource();
             var cancellationToken = _cancellationTokenSource.Token;
+            _ = Task.Run(WatchdogLoopAsync);
 
             try
             {
@@ -155,7 +167,6 @@ namespace MuOnlineConsole.Client
                     _viewModel.AddLogMessage("❌ Connection to CS succeeded but connection object is null.", LogLevel.Error);
                     _currentState = ClientConnectionState.Disconnected;
                     _viewModel.UpdateConnectionState(_currentState);
-                    _cancellationTokenSource?.Cancel();
                 }
             }
             else
@@ -163,7 +174,6 @@ namespace MuOnlineConsole.Client
                 _viewModel.AddLogMessage("❌ Connection to Connect Server failed.", LogLevel.Error);
                 _currentState = ClientConnectionState.Disconnected;
                 _viewModel.UpdateConnectionState(_currentState);
-                _cancellationTokenSource?.Cancel();
             }
         }
 
@@ -306,6 +316,7 @@ namespace MuOnlineConsole.Client
 
             _characterState.Name = characterName;
             _characterState.Class = selectedClass;
+            _lastCharacterName = characterName;
 
             _currentState = ClientConnectionState.SelectingCharacter;
             _viewModel.UpdateConnectionState(_currentState);
@@ -390,10 +401,61 @@ namespace MuOnlineConsole.Client
                 case "state": LogCurrentState(); break;
                 case "farm": StartFarm(); break;
                 case "stopfarm": StopFarm(); break;
+                case "follow":
+                    if (args.Length == 1) StartFollow(args[0]);
+                    else _viewModel.AddLogMessage("Usage: follow <playerName|playerId>", LogLevel.Warning);
+                    break;
+                case "stopfollow": StopFollow(); break;
+                case "players": ListNearbyPlayers(); break;
                 case "attack": await HandleAttackCommandAsync(args); break;
                 case "say": await HandleSayCommandAsync(args); break;
                 case "whisper": await HandleWhisperCommandAsync(args); break;
                 case "talk": await HandleTalkCommandAsync(args); break;
+                case "inv": HandleInventoryCommand(); break;
+                case "refreshinv": await _characterService.SendInventoryRequestAsync(); break;
+                case "equip": await HandleEquipCommandAsync(args); break;
+                case "unequip": await HandleUnequipCommandAsync(args); break;
+                case "use": await HandleUseCommandAsync(args); break;
+                case "buy": await HandleBuyCommandAsync(args); break;
+                case "sell": await HandleSellCommandAsync(args); break;
+                case "store": HandleStoreCommand(); break;
+                case "buff": await HandleBuffCommandAsync(); break;
+                case "config": HandleConfigCommand(); break;
+                case "set": HandleSetCommand(args); break;
+                case "drop": await HandleDropCommandAsync(args); break;
+                case "respawn": await _characterService.SendRespawnRequestAsync(); break;
+                case "equipment": HandleEquipmentCommand(); break;
+                case "party": HandlePartyCommand(); break;
+                case "partylist": await _characterService.SendPartyListRequestAsync(); break;
+                case "partyauto":
+                    if (args.Length == 1 && (args[0] == "on" || args[0] == "off"))
+                    {
+                        PartyAutoAccept = args[0] == "on";
+                        _viewModel.AddLogMessage($"👥 Party auto-accept: {PartyAutoAccept}.", LogLevel.Information);
+                    }
+                    else _viewModel.AddLogMessage("Usage: partyauto on|off", LogLevel.Warning);
+                    break;
+                case "trade": await HandleTradeCommandAsync(args); break;
+                case "tradeaccept": await _characterService.SendTradeResponseAsync(true); break;
+                case "tradedecline": await _characterService.SendTradeResponseAsync(false); break;
+                case "trademoney":
+                    if (args.Length == 1 && uint.TryParse(args[0], out uint moneyAmount))
+                        await _characterService.SendSetTradeMoneyAsync(moneyAmount);
+                    else _viewModel.AddLogMessage("Usage: trademoney <amount>", LogLevel.Warning);
+                    break;
+                case "tradeadd": await HandleTradeAddCommandAsync(args); break;
+                case "traderemove": await HandleTradeRemoveCommandAsync(args); break;
+                case "tradeok": await _characterService.SendTradeButtonStateAsync(1); break;
+                case "tradecancel": await _characterService.SendTradeCancelAsync(); break;
+                case "tradeinfo": HandleTradeInfoCommand(); break;
+                case "tradeauto":
+                    if (args.Length == 1 && (args[0] == "on" || args[0] == "off"))
+                    {
+                        TradeAutoAccept = args[0] == "on";
+                        _viewModel.AddLogMessage($"🤝 Trade auto-accept: {TradeAutoAccept}.", LogLevel.Information);
+                    }
+                    else _viewModel.AddLogMessage("Usage: tradeauto on|off", LogLevel.Warning);
+                    break;
                 case "skill": await HandleSkillCommandAsync(args); break;
                 case "skillnear": await HandleSkillNearCommandAsync(args); break;
                 case "select": // DODAJ TEN CASE
@@ -731,6 +793,489 @@ namespace MuOnlineConsole.Client
             }
         }
 
+        private async Task HandleDropCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot drop - not in game.", LogLevel.Warning); return; }
+            if (args.Length < 1 || !byte.TryParse(args[0], out byte slot))
+            {
+                _viewModel.AddLogMessage("Usage: drop <inventorySlot> [x y]", LogLevel.Warning);
+                return;
+            }
+            if (!_characterState.GetInventoryItems().ContainsKey(slot))
+            {
+                _viewModel.AddLogMessage($"No item at inventory slot {slot}.", LogLevel.Warning);
+                return;
+            }
+
+            byte x = _characterState.PositionX;
+            byte y = _characterState.PositionY;
+            if (args.Length >= 3 && byte.TryParse(args[1], out byte tx) && byte.TryParse(args[2], out byte ty))
+            {
+                x = tx; y = ty;
+            }
+
+            await _characterService.SendDropItemAsync(x, y, slot);
+            _viewModel.AddLogMessage($"🗑️ Dropping slot {slot} at ({x},{y}).", LogLevel.Information);
+        }
+
+        private static readonly string[] EquipmentSlotNames =
+        {
+            "Weapon", "Shield", "Helm", "Armor", "Pants", "Gloves", "Boots", "Wings", "Pet", "Pendant", "Ring1", "Ring2"
+        };
+
+        private void HandleEquipmentCommand()
+        {
+            var items = _characterState.GetInventoryItems();
+            for (byte slot = 0; slot < EquipmentSlotNames.Length; slot++)
+            {
+                string label = EquipmentSlotNames[slot];
+                if (items.TryGetValue(slot, out var data) && data != null)
+                {
+                    _logger.LogInformation("EQUIP {Slot} {Label}: {Item}", slot, label, _characterState.GetItemName(data));
+                }
+                else
+                {
+                    _logger.LogInformation("EQUIP {Slot} {Label}: (empty)", slot, label);
+                }
+            }
+        }
+
+        private void HandleStoreCommand()
+        {
+            var items = _characterState.StoreItems;
+            if (items.Count == 0)
+            {
+                _viewModel.AddLogMessage("🛒 No store loaded. Talk to a merchant first.", LogLevel.Information);
+                return;
+            }
+            _logger.LogInformation("STORE window={Window} items={Count}", _characterState.StoreWindowType, items.Count);
+            foreach (var kv in items.OrderBy(k => k.Key))
+            {
+                _logger.LogInformation("STORE slot={Slot} item={Item}", kv.Key, ItemDatabase.GetItemName(kv.Value) ?? "Unknown");
+            }
+        }
+
+        private async Task HandleBuffCommandAsync()
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot request buff - not in game.", LogLevel.Warning); return; }
+
+            var elf = _scopeManager.GetScopeItems(ScopeObjectType.Npc)
+                .OfType<NpcScopeObject>()
+                .Where(n => n.TypeNumber == 257)
+                .Select(n => new
+                {
+                    Npc = n,
+                    Distance = Math.Sqrt(Math.Pow(n.PositionX - (int)_characterState.PositionX, 2) + Math.Pow(n.PositionY - (int)_characterState.PositionY, 2))
+                })
+                .OrderBy(x => x.Distance)
+                .FirstOrDefault();
+
+            if (elf == null)
+            {
+                _viewModel.AddLogMessage("🧝 No Elf Soldier (type 257) in range.", LogLevel.Warning);
+                return;
+            }
+
+            if (elf.Distance > 3.0)
+            {
+                _viewModel.AddLogMessage($"🧝 Walking to Elf Soldier at ({elf.Npc.PositionX},{elf.Npc.PositionY})...", LogLevel.Information);
+                await WalkPathAsync(elf.Npc.PositionX, elf.Npc.PositionY);
+            }
+
+            await _characterService.SendTalkToNpcAsync(elf.Npc.Id);
+            _viewModel.AddLogMessage("🧝 Asked the Elf Soldier for the buff.", LogLevel.Information);
+        }
+
+        private void HandleConfigCommand()
+        {
+            _logger.LogInformation("CONFIG hppot={Hp}% mppot={Mp}% attack={Atk} chase={Chase} pickup={Pickup} | pickup={PickupOn} potion={PotOn} roam={RoamOn}",
+                _hpPotionPercent, _mpPotionPercent, _attackRange, _chaseRange, _pickupRange,
+                _viewModel.HelperPickup, _viewModel.HelperPotion, _viewModel.HelperRoam);
+        }
+
+        private void HandleSetCommand(string[] args)
+        {
+            if (args.Length != 2)
+            {
+                _viewModel.AddLogMessage("Usage: set <hppot|mppot|attack|chase|pickup> <value>", LogLevel.Warning);
+                return;
+            }
+
+            string key = args[0].ToLowerInvariant();
+            if (int.TryParse(args[1], out int intValue))
+            {
+                switch (key)
+                {
+                    case "hppot": _hpPotionPercent = Math.Clamp(intValue, 1, 99); break;
+                    case "mppot": _mpPotionPercent = Math.Clamp(intValue, 1, 99); break;
+                    case "attack": _attackRange = Math.Clamp(intValue, 1, 10); break;
+                    case "chase": _chaseRange = Math.Clamp(intValue, 1, 30); break;
+                    case "pickup": _pickupRange = Math.Clamp(intValue, 0, 10); break;
+                    default: _viewModel.AddLogMessage($"Unknown setting '{key}'.", LogLevel.Warning); return;
+                }
+            }
+            else if (double.TryParse(args[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double dblValue))
+            {
+                switch (key)
+                {
+                    case "attack": _attackRange = Math.Clamp(dblValue, 1.0, 10.0); break;
+                    case "chase": _chaseRange = Math.Clamp(dblValue, 1.0, 30.0); break;
+                    case "pickup": _pickupRange = Math.Clamp(dblValue, 0.0, 10.0); break;
+                    default: _viewModel.AddLogMessage($"Unknown setting '{key}'.", LogLevel.Warning); return;
+                }
+            }
+            else
+            {
+                _viewModel.AddLogMessage("Invalid value.", LogLevel.Warning);
+                return;
+            }
+
+            HandleConfigCommand();
+        }
+
+        private void HandlePartyCommand()
+        {
+            var members = _characterState.PartyMembers;
+            if (members.Count == 0)
+            {
+                _viewModel.AddLogMessage("👥 No party members known.", LogLevel.Information);
+                return;
+            }
+            foreach (var m in members.OrderBy(m => m.Index))
+            {
+                _logger.LogInformation("PARTY name='{Name}' idx={Index} map={Map} pos=({X},{Y}) hp={Hp}/{MaxHp}",
+                    m.Name, m.Index, m.MapId, m.X, m.Y, m.Health, m.MaximumHealth);
+            }
+        }
+
+        // --- Inventory / equipment / trade commands ---
+
+        /// <summary>
+        /// Handles a click on the map: if a monster is near the clicked tile, walk to it and attack;
+        /// otherwise walk to the clicked tile using A* pathfinding.
+        /// </summary>
+        public async Task MapClickAsync(byte tileX, byte tileY)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot move - not in game.", LogLevel.Warning); return; }
+            if (_isWalking) { _viewModel.AddLogMessage("🚶 Already walking; ignoring click.", LogLevel.Debug); return; }
+
+            var monster = _scopeManager.GetScopeItems(ScopeObjectType.Npc)
+                .OfType<NpcScopeObject>()
+                .Where(n => HuntableTypes.Contains(n.TypeNumber))
+                .Where(n => n.PositionX != 0 || n.PositionY != 0)
+                .Where(n => Math.Abs(n.PositionX - tileX) <= 2 && Math.Abs(n.PositionY - tileY) <= 2)
+                .OrderBy(n => Math.Abs(n.PositionX - tileX) + Math.Abs(n.PositionY - tileY))
+                .FirstOrDefault();
+
+            if (monster != null)
+            {
+                _viewModel.AddLogMessage($"🎯 Walking to monster at ({monster.PositionX},{monster.PositionY}) to attack.", LogLevel.Information);
+                await WalkPathAsync(monster.PositionX, monster.PositionY);
+                if (IsInGame)
+                {
+                    await _characterService.SendHitRequestAsync(monster.Id, 0, GetDirectionToward(monster.PositionX, monster.PositionY));
+                }
+                return;
+            }
+
+            _viewModel.AddLogMessage($"🚶 Walking to ({tileX},{tileY})...", LogLevel.Information);
+            await WalkPathAsync(tileX, tileY);
+        }
+
+        private async Task<bool> TryPickupNearbyAsync(double maxDistance)
+        {
+            var candidate = _scopeManager.GetScopeItems(ScopeObjectType.Item)
+                .OfType<ItemScopeObject>()
+                .Where(i => i.PositionX != 0 || i.PositionY != 0)
+                .Select(i => new
+                {
+                    Item = i,
+                    Distance = Math.Sqrt(Math.Pow(i.PositionX - (int)_characterState.PositionX, 2) + Math.Pow(i.PositionY - (int)_characterState.PositionY, 2))
+                })
+                .Where(x => x.Distance <= maxDistance)
+                .OrderBy(x => x.Distance)
+                .FirstOrDefault();
+
+            if (candidate == null) return false;
+
+            await SendPickupRequestAsync(candidate.Item.RawId);
+            _logger.LogInformation("👜 Helper pickup {Item} at ({X},{Y}) d={D:0.0}",
+                candidate.Item.ItemDescription, candidate.Item.PositionX, candidate.Item.PositionY, candidate.Distance);
+            return true;
+        }
+
+        private void HandleInventoryCommand()
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot list inventory - not in game.", LogLevel.Warning); return; }
+            foreach (var line in _characterState.GetInventoryDisplay().Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                _logger.LogInformation("INV {Line}", line.TrimEnd());
+            }
+        }
+
+        private static byte? GetEquipmentSlotForItem(byte[] itemData)
+        {
+            if (itemData.Length < 6) return null;
+            byte group = (byte)(itemData[5] >> 4);
+            return group switch
+            {
+                0 or 1 or 2 or 3 or 4 or 5 => 0, // weapons
+                6 => 1,   // shield
+                7 => 2,   // helm
+                8 => 3,   // armor
+                9 => 4,   // pants
+                10 => 5,  // gloves
+                11 => 6,  // boots
+                12 => 7,  // wings
+                _ => null
+            };
+        }
+
+        private byte? FindFreeInventorySlot()
+        {
+            var items = _characterState.GetInventoryItems();
+            var occupied = new HashSet<int>();
+
+            foreach (var kv in items)
+            {
+                if (kv.Value == null) continue;
+                var (w, h) = ItemSizes.Get(kv.Value);
+                int col = kv.Key % 8;
+                int row = kv.Key / 8;
+                for (int dy = 0; dy < h; dy++)
+                {
+                    for (int dx = 0; dx < w; dx++)
+                    {
+                        occupied.Add((row + dy) * 8 + (col + dx));
+                    }
+                }
+            }
+
+            for (byte slot = 12; slot <= 75; slot++)
+            {
+                if (!occupied.Contains(slot)) return slot;
+            }
+            return null;
+        }
+
+        private byte? FindPotionSlot(bool mana)
+        {
+            var items = _characterState.GetInventoryItems();
+            foreach (var kv in items.Where(kv => kv.Key >= 12 && kv.Value.Length >= 6).OrderBy(kv => kv.Key))
+            {
+                byte group = (byte)(kv.Value[5] >> 4);
+                if (group != 14) continue;
+                short id = kv.Value[0];
+                bool isMana = id is 4 or 5 or 6;
+                bool isHp = id is 0 or 1 or 2 or 3;
+                if (mana ? isMana : isHp) return kv.Key;
+            }
+            return null;
+        }
+
+        private async Task MoveItemAsync(byte fromStorage, byte fromSlot, byte[] itemData, byte toStorage, byte toSlot)
+        {
+            _characterState.EnqueueItemMove(new CharacterState.PendingItemMove(fromStorage, fromSlot, toStorage, toSlot));
+            await _characterService.SendItemMoveAsync(fromStorage, fromSlot, itemData, toStorage, toSlot);
+        }
+
+        private async Task HandleEquipCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot equip - not in game.", LogLevel.Warning); return; }
+            if (args.Length < 1 || !byte.TryParse(args[0], out byte invSlot))
+            {
+                _viewModel.AddLogMessage("Usage: equip <inventorySlot> [equipmentSlot]", LogLevel.Warning);
+                return;
+            }
+            var items = _characterState.GetInventoryItems();
+            if (!items.TryGetValue(invSlot, out var itemData))
+            {
+                _viewModel.AddLogMessage($"No item at inventory slot {invSlot}.", LogLevel.Warning);
+                return;
+            }
+            byte? target = args.Length >= 2 && byte.TryParse(args[1], out byte explicitSlot)
+                ? explicitSlot
+                : GetEquipmentSlotForItem(itemData);
+            if (target == null)
+            {
+                _viewModel.AddLogMessage($"Cannot auto-detect equipment slot for slot {invSlot}; specify it explicitly.", LogLevel.Warning);
+                return;
+            }
+            string name = ItemDatabase.GetItemName(itemData) ?? "item";
+            _viewModel.AddLogMessage($"🧥 Equipping {name} from slot {invSlot} -> equipment slot {target}.", LogLevel.Information);
+            await MoveItemAsync(0, invSlot, itemData, 0, target.Value);
+        }
+
+        private async Task HandleUnequipCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot unequip - not in game.", LogLevel.Warning); return; }
+            if (args.Length < 1 || !byte.TryParse(args[0], out byte equipSlot))
+            {
+                _viewModel.AddLogMessage("Usage: unequip <equipmentSlot> [inventorySlot]", LogLevel.Warning);
+                return;
+            }
+            var items = _characterState.GetInventoryItems();
+            if (!items.TryGetValue(equipSlot, out var itemData))
+            {
+                _viewModel.AddLogMessage($"No item equipped in slot {equipSlot}.", LogLevel.Warning);
+                return;
+            }
+            byte? target = args.Length >= 2 && byte.TryParse(args[1], out byte explicitSlot) ? explicitSlot : FindFreeInventorySlot();
+            if (target == null)
+            {
+                _viewModel.AddLogMessage("No free inventory slot.", LogLevel.Warning);
+                return;
+            }
+            string name = ItemDatabase.GetItemName(itemData) ?? "item";
+            _viewModel.AddLogMessage($"🧥 Unequipping {name} from slot {equipSlot} -> inventory slot {target}.", LogLevel.Information);
+            await MoveItemAsync(0, equipSlot, itemData, 0, target.Value);
+        }
+
+        private async Task HandleUseCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot use item - not in game.", LogLevel.Warning); return; }
+            if (args.Length < 1 || !byte.TryParse(args[0], out byte slot))
+            {
+                _viewModel.AddLogMessage("Usage: use <inventorySlot> [targetSlot]  (jewels need a target item)", LogLevel.Warning);
+                return;
+            }
+
+            byte targetSlot = 0xFF;
+            if (args.Length >= 2 && byte.TryParse(args[1], out byte parsedTarget))
+            {
+                targetSlot = parsedTarget;
+            }
+
+            await _characterService.SendConsumeItemAsync(slot, targetSlot);
+            _viewModel.AddLogMessage($"🧪 Consumed slot {slot}{(targetSlot != 0xFF ? $" on slot {targetSlot}" : string.Empty)}.", LogLevel.Information);
+        }
+
+        private async Task HandleBuyCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot buy - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 1 || !byte.TryParse(args[0], out byte npcSlot))
+            {
+                _viewModel.AddLogMessage("Usage: buy <npcStoreSlot>", LogLevel.Warning);
+                return;
+            }
+            await _characterService.SendBuyItemFromNpcAsync(npcSlot);
+        }
+
+        private async Task HandleSellCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot sell - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 1 || !byte.TryParse(args[0], out byte slot))
+            {
+                _viewModel.AddLogMessage("Usage: sell <inventorySlot>", LogLevel.Warning);
+                return;
+            }
+            await _characterService.SendSellItemToNpcAsync(slot);
+        }
+
+        private async Task HandleTradeCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot trade - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 1 || !ushort.TryParse(args[0], out ushort playerId))
+            {
+                _viewModel.AddLogMessage("Usage: trade <playerId> (see 'monsters' for nearby ids)", LogLevel.Warning);
+                return;
+            }
+            await _characterService.SendTradeRequestAsync(playerId);
+        }
+
+        private async Task HandleTradeAddCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot trade - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 1 || !byte.TryParse(args[0], out byte invSlot))
+            {
+                _viewModel.AddLogMessage("Usage: tradeadd <inventorySlot>", LogLevel.Warning);
+                return;
+            }
+            var items = _characterState.GetInventoryItems();
+            if (!items.TryGetValue(invSlot, out var itemData))
+            {
+                _viewModel.AddLogMessage($"No item at inventory slot {invSlot}.", LogLevel.Warning);
+                return;
+            }
+            byte tradeSlot = 0;
+            var used = _characterState.TradeItems.Keys.ToHashSet();
+            while (used.Contains(tradeSlot)) tradeSlot++;
+            await MoveItemAsync(0, invSlot, itemData, 1, tradeSlot);
+        }
+
+        private async Task HandleTradeRemoveCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot trade - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 1 || !byte.TryParse(args[0], out byte tradeSlot))
+            {
+                _viewModel.AddLogMessage("Usage: traderemove <tradeSlot>", LogLevel.Warning);
+                return;
+            }
+            if (!_characterState.TradeItems.TryGetValue(tradeSlot, out var itemData))
+            {
+                _viewModel.AddLogMessage($"No item in trade slot {tradeSlot}.", LogLevel.Warning);
+                return;
+            }
+            byte? target = FindFreeInventorySlot();
+            if (target == null) { _viewModel.AddLogMessage("No free inventory slot.", LogLevel.Warning); return; }
+            await MoveItemAsync(1, tradeSlot, itemData, 0, target.Value);
+        }
+
+        private void HandleTradeInfoCommand()
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"Trade active: {_characterState.TradeActive}, partner: {_characterState.TradePartner ?? "-"}");
+            sb.AppendLine($"  Partner money: {_characterState.TradePartnerMoney:N0} | My money: {_characterState.MyTradeMoney:N0} | My zen: {_characterState.InventoryZen:N0}");
+            foreach (var kv in _characterState.TradeItems.OrderBy(k => k.Key))
+            {
+                sb.AppendLine($"  Trade slot {kv.Key}: {ItemDatabase.GetItemName(kv.Value) ?? "item"}");
+            }
+            foreach (var line in sb.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                _logger.LogInformation("TRADE {Line}", line.TrimEnd());
+            }
+        }
+
+        // Helper tuning (changeable at runtime with 'set')
+        private int _hpPotionPercent = 60;
+        private int _mpPotionPercent = 40;
+        private double _pickupRange = 3.0;
+        private double _attackRange = 2.2;
+        private double _chaseRange = 14.0;
+
+        private DateTime _lastPotionAt = DateTime.MinValue;
+
+        /// <summary>Drinks an HP/MP potion from the inventory when the corresponding pool is low.</summary>
+        private async Task TryAutoPotionAsync()
+        {
+            if ((DateTime.UtcNow - _lastPotionAt).TotalMilliseconds < 700) return;
+
+            uint hp = _characterState.CurrentHealth;
+            uint maxHp = Math.Max(1u, _characterState.MaximumHealth);
+            if (hp * 100 / maxHp < _hpPotionPercent)
+            {
+                var slot = FindPotionSlot(false);
+                if (slot.HasValue)
+                {
+                    _lastPotionAt = DateTime.UtcNow;
+                    await _characterService.SendConsumeItemAsync(slot.Value);
+                    return;
+                }
+            }
+
+            uint mp = _characterState.CurrentMana;
+            uint maxMp = Math.Max(1u, _characterState.MaximumMana);
+            if (mp * 100 / maxMp < _mpPotionPercent)
+            {
+                var slot = FindPotionSlot(true);
+                if (slot.HasValue)
+                {
+                    _lastPotionAt = DateTime.UtcNow;
+                    await _characterService.SendConsumeItemAsync(slot.Value);
+                }
+            }
+        }
+
         private async Task HandleSayCommandAsync(string[] args)
         {
             if (!IsInGame) { _viewModel.AddLogMessage("Cannot chat - not in game.", LogLevel.Warning); return; }
@@ -835,6 +1380,8 @@ namespace MuOnlineConsole.Client
             _ = Task.Run(async () =>
             {
                 _logger.LogInformation("🌾 Farm loop started.");
+                var roamDirections = new byte[] { 4, 3, 2, 1, 0, 7, 6, 5 };
+                int roamIndex = Random.Shared.Next(roamDirections.Length);
                 while (!token.IsCancellationRequested)
                 {
                     try
@@ -845,27 +1392,64 @@ namespace MuOnlineConsole.Client
                             continue;
                         }
 
+                        if (_isWalking)
+                        {
+                            await Task.Delay(300, token);
+                            continue;
+                        }
+
+                        if (_viewModel.HelperPotion)
+                        {
+                            await TryAutoPotionAsync();
+                        }
+
+                        if (_viewModel.HelperPickup && await TryPickupNearbyAsync(_pickupRange))
+                        {
+                            await Task.Delay(500, token);
+                            continue;
+                        }
+
                         uint hp = _characterState.CurrentHealth;
                         uint maxHp = Math.Max(1u, _characterState.MaximumHealth);
-                        if (hp * 100 / maxHp < 30)
+                        if (hp * 100 / maxHp < 25 && FindPotionSlot(false) == null)
                         {
-                            _logger.LogWarning("🌾 Farm paused: low HP {Hp}/{Max}.", hp, maxHp);
+                            _logger.LogWarning("🌾 Farm paused: low HP {Hp}/{Max} and no potions.", hp, maxHp);
+                            _viewModel.AddLogMessage("🌾 Farm paused: low HP and no potions.", LogLevel.Warning);
                             break;
                         }
 
-                        var target = FindNearestMonster(2.0);
+                        var target = FindNearestMonster(_attackRange);
                         if (target != null)
                         {
                             await _characterService.SendHitRequestAsync(target.Id, 0, GetDirectionToward(target.PositionX, target.PositionY));
+                            try { await Task.Delay(700, token); } catch (OperationCanceledException) { break; }
+                            continue;
                         }
-                        else
+
+                        var far = FindNearestMonster(_chaseRange);
+                        if (far != null)
                         {
-                            var far = FindNearestMonster(8.0);
-                            if (far != null)
+                            byte standardDir = GetDirectionToward(far.PositionX, far.PositionY);
+                            await _characterService.SendWalkRequestAsync(_characterState.PositionX, _characterState.PositionY, new[] { TranslateDirection(standardDir) });
+                        }
+                        else if (_viewModel.HelperRoam)
+                        {
+                            // Nothing in scope: roam to look for spawns, skipping walls when terrain is available.
+                            var terrain = GetTerrain();
+                            byte dir = roamDirections[roamIndex % roamDirections.Length];
+                            if (terrain != null)
                             {
-                                byte standardDir = GetDirectionToward(far.PositionX, far.PositionY);
-                                await _characterService.SendWalkRequestAsync(_characterState.PositionX, _characterState.PositionY, new[] { TranslateDirection(standardDir) });
+                                var (dx, dy) = DirectionOffsets[dir];
+                                int nx = _characterState.PositionX + dx;
+                                int ny = _characterState.PositionY + dy;
+                                if (!terrain.IsWalkable(nx, ny))
+                                {
+                                    roamIndex++;
+                                    dir = roamDirections[roamIndex % roamDirections.Length];
+                                }
                             }
+                            await _characterService.SendWalkRequestAsync(_characterState.PositionX, _characterState.PositionY, new[] { TranslateDirection(dir) });
+                            roamIndex++;
                         }
                     }
                     catch (OperationCanceledException) { break; }
@@ -874,7 +1458,7 @@ namespace MuOnlineConsole.Client
                         _logger.LogError(ex, "💥 Farm loop error.");
                     }
 
-                    try { await Task.Delay(2000, token); } catch (OperationCanceledException) { break; }
+                    try { await Task.Delay(800, token); } catch (OperationCanceledException) { break; }
                 }
 
                 _logger.LogInformation("🌾 Farm loop stopped.");
@@ -893,6 +1477,115 @@ namespace MuOnlineConsole.Client
             _farmCts.Dispose();
             _farmCts = null;
             _logger.LogInformation("🌾 Farm stop requested.");
+        }
+
+        // --- Follow mode (get carried by a stronger player) ---
+
+        private CancellationTokenSource? _followCts;
+        private string? _followTargetName;
+
+        private PlayerScopeObject? FindPlayer(string target)
+        {
+            var players = _scopeManager.GetScopeItems(ScopeObjectType.Player).OfType<PlayerScopeObject>().ToList();
+            if (ushort.TryParse(target, out ushort id))
+            {
+                return players.FirstOrDefault(p => p.Id == id || p.RawId == id);
+            }
+            return players.FirstOrDefault(p => string.Equals(p.Name, target, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private void ListNearbyPlayers()
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot list players - not in game.", LogLevel.Warning); return; }
+            var players = _scopeManager.GetScopeItems(ScopeObjectType.Player)
+                .OfType<PlayerScopeObject>()
+                .Where(p => !string.Equals(p.Name, _characterState.Name, StringComparison.OrdinalIgnoreCase))
+                .Select(p => new
+                {
+                    Player = p,
+                    Distance = Math.Sqrt(Math.Pow(p.PositionX - (int)_characterState.PositionX, 2) + Math.Pow(p.PositionY - (int)_characterState.PositionY, 2))
+                })
+                .OrderBy(p => p.Distance)
+                .ToList();
+
+            if (players.Count == 0) { _viewModel.AddLogMessage("No other players in scope.", LogLevel.Information); return; }
+            foreach (var p in players)
+            {
+                _logger.LogInformation("PLAYER id={Id} dec={Dec} name='{Name}' x={X} y={Y} d={D:0.0}",
+                    p.Player.Id, p.Player.Id, p.Player.Name, p.Player.PositionX, p.Player.PositionY, p.Distance);
+            }
+        }
+
+        private void StartFollow(string target)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot follow - not in game.", LogLevel.Warning); return; }
+            if (_followCts != null) StopFollow();
+            if (_farmCts != null) StopFarm();
+
+            _followTargetName = target;
+            _followCts = new CancellationTokenSource();
+            var token = _followCts.Token;
+            _ = Task.Run(async () =>
+            {
+                _logger.LogInformation("🚶 Follow started: target {Target}.", target);
+                _viewModel.AddLogMessage($"🚶 Following {target}.", LogLevel.Information);
+                while (!token.IsCancellationRequested)
+                {
+                    try
+                    {
+                        if (!IsInGame) { await Task.Delay(1000, token); continue; }
+                        if (_isWalking) { await Task.Delay(300, token); continue; }
+
+                        if (_viewModel.HelperPotion)
+                        {
+                            await TryAutoPotionAsync();
+                        }
+
+                        var targetPlayer = FindPlayer(_followTargetName!);
+                        if (targetPlayer == null)
+                        {
+                            await Task.Delay(1200, token);
+                            continue;
+                        }
+
+                        double distance = Math.Sqrt(
+                            Math.Pow(targetPlayer.PositionX - (int)_characterState.PositionX, 2) +
+                            Math.Pow(targetPlayer.PositionY - (int)_characterState.PositionY, 2));
+
+                        if (distance > 3.0)
+                        {
+                            await WalkPathAsync(targetPlayer.PositionX, targetPlayer.PositionY);
+                        }
+                        else if (_viewModel.HelperPickup && await TryPickupNearbyAsync(_pickupRange + 1.0))
+                        {
+                            await Task.Delay(400, token);
+                        }
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "🚶 Follow loop error.");
+                    }
+
+                    try { await Task.Delay(500, token); } catch (OperationCanceledException) { break; }
+                }
+                _logger.LogInformation("🚶 Follow loop stopped.");
+            }, token);
+        }
+
+        private void StopFollow()
+        {
+            if (_followCts == null)
+            {
+                _viewModel.AddLogMessage("🚶 Follow is not running.", LogLevel.Information);
+                return;
+            }
+            _followCts.Cancel();
+            _followCts.Dispose();
+            _followCts = null;
+            _followTargetName = null;
+            _logger.LogInformation("🚶 Follow stop requested.");
+            _viewModel.AddLogMessage("🚶 Follow stopped.", LogLevel.Information);
         }
 
         private byte GetDirectionToTarget(ushort targetId)
@@ -1072,6 +1765,7 @@ namespace MuOnlineConsole.Client
 
         private ValueTask HandlePacketAsync(ReadOnlySequence<byte> sequence)
         {
+            _lastPacketAt = DateTime.UtcNow;
             return new ValueTask(_packetRouter.RoutePacketAsync(sequence));
         }
 
@@ -1081,7 +1775,141 @@ namespace MuOnlineConsole.Client
             _viewModel.UpdateConnectionState(_currentState);
             _viewModel.AddLogMessage("🔌 Connection lost.", LogLevel.Warning);
             SetInGameStatus(false);
-            return new ValueTask(_packetRouter.OnDisconnected());
+            var result = _packetRouter.OnDisconnected();
+            ScheduleReconnect();
+            return new ValueTask(result);
+        }
+
+        /// <summary>
+        /// Starts the auto-reconnect loop (no-op if it is already running or disabled).
+        /// </summary>
+        private void ScheduleReconnect()
+        {
+            if (!_autoReconnect || _reconnectRunning || _disposing) return;
+            _ = Task.Run(ReconnectLoopAsync);
+        }
+
+        /// <summary>
+        /// Reconnects to the Connect Server, selects the server, logs in and re-selects the last
+        /// character, then resumes farming. Retries with backoff until it succeeds or auto-reconnect
+        /// is disabled.
+        /// </summary>
+        private async Task ReconnectLoopAsync()
+        {
+            _reconnectRunning = true;
+            int attempt = 0;
+            try
+            {
+                while (_autoReconnect && !_disposing)
+                {
+                    attempt++;
+                    int delayMs = Math.Min(30000, 3000 * attempt);
+                    _viewModel.AddLogMessage($"♻️ Reconnect attempt #{attempt} in {delayMs / 1000}s...", LogLevel.Information);
+                    await Task.Delay(delayMs);
+                    if (!_autoReconnect || _disposing) break;
+
+                    try
+                    {
+                        // A cancelled token from a previous failure would stop the new receive loop.
+                        try { _cancellationTokenSource?.Dispose(); } catch { /* ignore */ }
+                        _cancellationTokenSource = new CancellationTokenSource();
+
+                        if (_connectionManager.IsConnected)
+                        {
+                            await _connectionManager.DisconnectAsync();
+                        }
+
+                        await ConnectToConnectServerAsync();
+                        if (_currentState != ClientConnectionState.ConnectedToConnectServer)
+                        {
+                            _viewModel.AddLogMessage("♻️ Connect Server not reachable yet; will retry.", LogLevel.Warning);
+                            continue;
+                        }
+
+                        await RequestServerList();
+                        if (!await WaitUntilAsync(() => _currentState == ClientConnectionState.ReceivedServerList, 15000))
+                        {
+                            _viewModel.AddLogMessage("♻️ No server list received; retrying.", LogLevel.Warning);
+                            continue;
+                        }
+
+                        ushort serverId = _serverList.FirstOrDefault()?.ServerId ?? 0;
+                        await HandleServerSelectionAsync(serverId);
+                        if (!await WaitUntilAsync(() => _currentState == ClientConnectionState.ConnectedToGameServer, 30000))
+                        {
+                            _viewModel.AddLogMessage("♻️ Could not reach the Game Server; retrying.", LogLevel.Warning);
+                            continue;
+                        }
+
+                        // GameServerEntered (F1 00) triggers the login automatically.
+                        if (!await WaitUntilAsync(() => _pendingCharacterSelection is { Count: > 0 }, 25000))
+                        {
+                            _viewModel.AddLogMessage("♻️ Character list not received; retrying.", LogLevel.Warning);
+                            continue;
+                        }
+
+                        string characterName = _lastCharacterName ?? _pendingCharacterSelection![0].Name;
+                        await HandleSelectCharacterCommandAsync(characterName);
+                        if (!await WaitUntilAsync(() => _characterState.IsInGame, 25000))
+                        {
+                            _viewModel.AddLogMessage("♻️ Character did not enter the world; retrying.", LogLevel.Warning);
+                            continue;
+                        }
+
+                        _viewModel.AddLogMessage($"♻️ Reconnected as {characterName}.", LogLevel.Information);
+                        if (_followTargetName != null && _followCts == null)
+                        {
+                            StartFollow(_followTargetName);
+                        }
+                        else if (_farmCts == null)
+                        {
+                            StartFarm();
+                        }
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "♻️ Reconnect attempt failed.");
+                        _viewModel.AddLogMessage($"♻️ Reconnect error: {ex.Message}", LogLevel.Warning);
+                    }
+                }
+            }
+            finally
+            {
+                _reconnectRunning = false;
+            }
+        }
+
+        private static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs)
+        {
+            var started = DateTime.UtcNow;
+            while ((DateTime.UtcNow - started).TotalMilliseconds < timeoutMs)
+            {
+                if (condition()) return true;
+                await Task.Delay(250);
+            }
+            return condition();
+        }
+
+        /// <summary>
+        /// Detects a dead-but-open connection while farming and forces a reconnect.
+        /// </summary>
+        private async Task WatchdogLoopAsync()
+        {
+            while (!_disposing)
+            {
+                await Task.Delay(15000);
+                if (_disposing) break;
+                if (_farmCts == null || !_characterState.IsInGame) continue;
+                var silence = DateTime.UtcNow - _lastPacketAt;
+                if (silence.TotalSeconds > 120)
+                {
+                    _viewModel.AddLogMessage($"⏱️ No packets for {(int)silence.TotalSeconds}s while farming; forcing reconnect.", LogLevel.Warning);
+                    _lastPacketAt = DateTime.UtcNow;
+                    try { await _connectionManager.DisconnectAsync(); } catch { /* ignore */ }
+                    await HandleDisconnectAsync();
+                }
+            }
         }
 
         public async ValueTask DisposeAsync()

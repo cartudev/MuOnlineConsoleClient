@@ -62,6 +62,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty] private ObservableCollection<string> _scopeItems = new();
         [ObservableProperty] private ObservableCollection<string> _inventoryItems = new();
         [ObservableProperty] private ObservableCollection<InventorySlotViewModel> _inventorySlots = new();
+        [ObservableProperty] private ObservableCollection<InventorySlotViewModel> _equippedSlots = new();
         [ObservableProperty] private ObservableCollection<string> _skillItems = new();
         [ObservableProperty] private ObservableCollection<KeyValuePair<string, string>> _characterStatsList = new();
 
@@ -130,12 +131,30 @@ namespace MuOnlineConsole.GUI.ViewModels
             "  walkto <x> <y>          Caminar con A* esquivando muros",
             "  walk <dir> [dir...]     Pasos manuales (0=O,2=S,4=E,6=N)",
             "  pickup <near|id>        Levantar item",
+            "  players                 Jugadores en rango",
+            "  follow <nombre|id>      Seguir a otro jugador (para ser carreado)",
+            "  stopfollow              Dejar de seguir",
             "",
             "COMBATE",
             "  attack <id>             Ataque básico",
             "  skill <id> <target>     Skill sobre un objetivo",
             "  skillnear <id>          Skill al enemigo más cercano",
-            "  farm | stopfarm         Farmeo automático on/off",
+            "  farm | stopfarm         Helper automático on/off",
+            "",
+            "INVENTARIO / EQUIPO",
+            "  inv                     Ver inventario y zen",
+            "  refreshinv              Re-sincronizar inventario",
+            "  equip <slot> [eq]       Equipar item (slot de inventario)",
+            "  unequip <eq> [slot]     Desequipar item",
+            "  use <slot>              Usar/consumir item (poción)",
+            "  buy <npcSlot> | sell <slot>   Comprar/vender en NPC",
+            "",
+            "TRADE",
+            "  trade <playerId>        Pedir trade",
+            "  tradeaccept|tradedecline",
+            "  tradeadd <slot>         Poner item en el trade",
+            "  trademoney <zen>        Poner zen en el trade",
+            "  tradeok | tradecancel | tradeinfo",
             "",
             "SOCIAL",
             "  say <texto>             Chat público",
@@ -188,6 +207,7 @@ namespace MuOnlineConsole.GUI.ViewModels
             }
         }
 
+        public string CharLevelDisplay => IsInGame ? $"{_characterState.Level}" : "N/A";
         public int CharStrength => IsInGame ? _characterState.Strength : 0;
         public int CharAgility => IsInGame ? _characterState.Agility : 0;
         public int CharVitality => IsInGame ? _characterState.Vitality : 0;
@@ -467,6 +487,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                 }
                 InventoryItems.Add("-------------");
 
+                BuildEquippedGrid();
                 BuildInventoryGrid();
                 OnPropertyChanged(nameof(InventorySummary));
             });
@@ -475,56 +496,98 @@ namespace MuOnlineConsole.GUI.ViewModels
         /// <summary>
         /// Builds the 8x8 inventory grid with one view model per slot.
         /// </summary>
+        private static readonly string[] EquipmentLabels =
+        {
+            "Weapon", "Shield", "Helm", "Armor", "Pants", "Gloves", "Boots", "Wings", "Pet", "Pendant", "Ring1", "Ring2"
+        };
+
+        private void BuildEquippedGrid()
+        {
+            EquippedSlots.Clear();
+            var items = _characterState.GetInventoryItems();
+            var emptyBackground = new SolidColorBrush(Color.Parse("#14FFFFFF"));
+            var filledBackground = new SolidColorBrush(Color.Parse("#2A4FA3FF"));
+
+            for (byte slot = 0; slot < EquipmentLabels.Length; slot++)
+            {
+                var entry = new InventorySlotViewModel
+                {
+                    Slot = slot,
+                    SlotLabel = EquipmentLabels[slot],
+                    Background = emptyBackground
+                };
+
+                if (items.TryGetValue(slot, out var data) && data != null)
+                {
+                    string name = _characterState.GetItemName(data);
+                    string details = _characterState.GetItemDetails(data);
+                    entry.HasItem = true;
+                    entry.Name = name;
+                    entry.LevelText = details.Trim();
+                    entry.ToolTip = $"{EquipmentLabels[slot]} (slot {slot}): {name} {details}";
+                    entry.Background = filledBackground;
+                    entry.Foreground = Brushes.White;
+                }
+                else
+                {
+                    entry.Name = "-";
+                    entry.ToolTip = $"{EquipmentLabels[slot]}: empty";
+                }
+
+                EquippedSlots.Add(entry);
+            }
+        }
+
+        public const double InventoryCellSize = 62;
+
+        public double InventoryGridWidth => 8 * InventoryCellSize;
+        public double InventoryGridHeight => (8 + _characterState.InventoryExpansionState) * InventoryCellSize;
+
         private void BuildInventoryGrid()
         {
             InventorySlots.Clear();
 
             var items = _characterState.GetInventoryItems();
-            int rows = 8 + _characterState.InventoryExpansionState;
-            int slotCount = rows * 8;
-
-            var emptyBackground = new SolidColorBrush(Color.Parse("#14FFFFFF"));
             var filledBackground = new SolidColorBrush(Color.Parse("#2AFFFFFF"));
 
-            for (int slot = 0; slot < slotCount; slot++)
+            // Inventory slots start at 12; equipment slots (0-11) are shown separately.
+            foreach (var kv in items.Where(kv => kv.Key >= 12).OrderBy(kv => kv.Key))
             {
+                byte slot = kv.Key;
+                var data = kv.Value;
+                if (data == null) continue;
+
+                var (w, h) = ItemSizes.Get(data);
+                int col = slot % 8;
+                int row = slot / 8;
+
+                string name = _characterState.GetItemName(data);
+                string details = _characterState.GetItemDetails(data);
+
                 var entry = new InventorySlotViewModel
                 {
                     Slot = slot,
-                    Background = emptyBackground,
+                    HasItem = true,
+                    Name = name,
+                    LevelText = details.Trim(),
+                    ToolTip = $"Slot {slot}: {name} {details} ({w}x{h})",
+                    Background = filledBackground,
+                    X = col * InventoryCellSize,
+                    Y = row * InventoryCellSize,
+                    Width = (w * InventoryCellSize) - 4,
+                    Height = (h * InventoryCellSize) - 4
                 };
 
-                if (items.TryGetValue((byte)slot, out var data) && data != null)
-                {
-                    string name = _characterState.GetItemName(data);
-                    string details = _characterState.GetItemDetails(data);
-
-                    entry.HasItem = true;
-                    entry.Name = name;
-                    entry.LevelText = details.Trim();
-                    entry.ToolTip = $"Slot {slot}: {name} {details}";
-                    entry.Background = filledBackground;
-
-                    if (details.Contains("+Exc", StringComparison.OrdinalIgnoreCase))
-                    {
-                        entry.Foreground = Brushes.LightGreen;
-                    }
-                    else if (details.Contains("+Luck", StringComparison.OrdinalIgnoreCase))
-                    {
-                        entry.Foreground = Brushes.Gold;
-                    }
-                    else if (details.Contains("+Skill", StringComparison.OrdinalIgnoreCase))
-                    {
-                        entry.Foreground = Brushes.DeepSkyBlue;
-                    }
-                    else
-                    {
-                        entry.Foreground = Brushes.Gainsboro;
-                    }
-                }
+                if (details.Contains("+Exc", StringComparison.OrdinalIgnoreCase)) entry.Foreground = Brushes.LightGreen;
+                else if (details.Contains("+Luck", StringComparison.OrdinalIgnoreCase)) entry.Foreground = Brushes.Gold;
+                else if (details.Contains("+Skill", StringComparison.OrdinalIgnoreCase)) entry.Foreground = Brushes.DeepSkyBlue;
+                else entry.Foreground = Brushes.Gainsboro;
 
                 InventorySlots.Add(entry);
             }
+
+            OnPropertyChanged(nameof(InventoryGridWidth));
+            OnPropertyChanged(nameof(InventoryGridHeight));
         }
 
         /// <summary>
@@ -638,6 +701,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                 OnPropertyChanged(nameof(CharManaPercentage));
                 OnPropertyChanged(nameof(CharExperienceDisplay));
                 OnPropertyChanged(nameof(CharExperiencePercentage));
+                OnPropertyChanged(nameof(CharLevelDisplay));
                 OnPropertyChanged(nameof(CharStrength));
                 OnPropertyChanged(nameof(CharAgility));
                 OnPropertyChanged(nameof(CharVitality));
@@ -730,6 +794,9 @@ namespace MuOnlineConsole.GUI.ViewModels
         /// <summary>
         /// Calculates the canvas margin to keep the player centered on the map.
         /// </summary>
+        private Thickness _targetCanvasMargin = new Thickness(0);
+        private DispatcherTimer? _marginTimer;
+
         private void CalculateCanvasMargin()
         {
             if (_mapObjectDictionary.TryGetValue(_characterState.Id, out var playerObject) && _currentMapContainerSize != default(Size) && _currentMapContainerSize.Width > 0 && _currentMapContainerSize.Height > 0)
@@ -744,13 +811,50 @@ namespace MuOnlineConsole.GUI.ViewModels
                 _logger.LogDebug("Calculating Canvas Margin: PlayerMap=({pX:F2},{pY:F2}), ViewportCenter=({vX:F2},{vY:F2}), TargetMargin=({mL:F2},{mT:F2})",
                                  playerMapX, playerMapY, viewportCenterX, viewportCenterY, marginLeft, marginTop);
 
-                CanvasMargin = new Thickness(marginLeft, marginTop, 0, 0);
+                _targetCanvasMargin = new Thickness(marginLeft, marginTop, 0, 0);
+                StartMarginSmoothing();
             }
             else
             {
                 _logger.LogTrace("Cannot calculate canvas margin: Player object (ID {PlayerId:X4}) not found or container size is zero/default.", _characterState.Id);
-                CanvasMargin = new Thickness(0);
+                _targetCanvasMargin = new Thickness(0);
+                StartMarginSmoothing();
             }
+        }
+
+        /// <summary>
+        /// Smoothly interpolates the canvas margin towards its target so the map doesn't jump
+        /// on every single tile step.
+        /// </summary>
+        private void StartMarginSmoothing()
+        {
+            if (_marginTimer != null)
+            {
+                if (!_marginTimer.IsEnabled) _marginTimer.Start();
+                return;
+            }
+
+            _marginTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+            _marginTimer.Tick += (_, _) =>
+            {
+                double currentLeft = CanvasMargin.Left;
+                double currentTop = CanvasMargin.Top;
+                double targetLeft = _targetCanvasMargin.Left;
+                double targetTop = _targetCanvasMargin.Top;
+
+                double nextLeft = currentLeft + ((targetLeft - currentLeft) * 0.28);
+                double nextTop = currentTop + ((targetTop - currentTop) * 0.28);
+
+                if (Math.Abs(targetLeft - nextLeft) < 0.4 && Math.Abs(targetTop - nextTop) < 0.4)
+                {
+                    CanvasMargin = _targetCanvasMargin;
+                    _marginTimer?.Stop();
+                    return;
+                }
+
+                CanvasMargin = new Thickness(nextLeft, nextTop, 0, 0);
+            };
+            _marginTimer.Start();
         }
 
         /// <summary>
@@ -839,8 +943,18 @@ namespace MuOnlineConsole.GUI.ViewModels
             switch (scopeObject)
             {
                 case PlayerScopeObject p:
-                    if (p.Id == _characterState.Id) { mapType = MapObjectType.PlayerSelf; color = Brushes.Yellow; size = 8; toolTipBase = $"You ({p.Name})"; }
-                    else { mapType = MapObjectType.PlayerOther; color = Brushes.White; toolTipBase = $"Player ({p.Name})"; }
+                    if (p.Id == _characterState.Id)
+                    {
+                        mapType = MapObjectType.PlayerSelf; color = Brushes.Yellow; size = 9; toolTipBase = $"You ({p.Name})";
+                    }
+                    else if (_characterState.IsPartyMember(p.Name))
+                    {
+                        mapType = MapObjectType.PlayerOther; color = Brushes.DodgerBlue; size = 7; toolTipBase = $"Party ({p.Name})";
+                    }
+                    else
+                    {
+                        mapType = MapObjectType.PlayerOther; color = Brushes.White; toolTipBase = $"Player ({p.Name})";
+                    }
                     break;
                 case NpcScopeObject n:
                     // In Season 6, town NPCs use type numbers from 240 upwards; monsters are below that.
@@ -879,12 +993,78 @@ namespace MuOnlineConsole.GUI.ViewModels
 
             viewModel.Color = color;
             viewModel.Size = size;
+            viewModel.OwnerName = (scopeObject as PlayerScopeObject)?.Name;
             viewModel.ToolTipText = $"{toolTipBase} @ ({scopeObject.PositionX},{scopeObject.PositionY})";
 
             viewModel.MapX = scopeObject.PositionX * MapScale;
             viewModel.MapY = (MaxMapCoordinate - scopeObject.PositionY) * MapScale;
 
             return viewModel;
+        }
+
+        private readonly Dictionary<string, ushort> _partyMarkerIds = new(StringComparer.OrdinalIgnoreCase);
+        private ushort _nextPartyMarkerId = 0xE000;
+
+        /// <summary>
+        /// Adds/updates/removes blue markers for party members, using the coordinates from the
+        /// party list (works even when the member is outside the current scope).
+        /// </summary>
+        public void SyncPartyMarkers(IReadOnlyCollection<CharacterState.PartyMemberInfo> members)
+        {
+            Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var m in members)
+                {
+                    if (m.MapId != _characterState.MapId) continue;
+                    if (string.Equals(m.Name, _characterState.Name, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    // If the player is in scope, the scope marker is used (and colored as party).
+                    bool inScope = _mapObjectDictionary.Values.Any(o =>
+                        o.ObjectType == MapObjectType.PlayerOther &&
+                        string.Equals(o.OwnerName, m.Name, StringComparison.OrdinalIgnoreCase));
+                    if (inScope) continue;
+
+                    present.Add(m.Name);
+                    if (!_partyMarkerIds.TryGetValue(m.Name, out ushort id))
+                    {
+                        id = _nextPartyMarkerId++;
+                        _partyMarkerIds[m.Name] = id;
+                    }
+
+                    if (_mapObjectDictionary.TryGetValue(id, out var marker))
+                    {
+                        marker.UpdatePosition(m.X, m.Y, MapScale);
+                        marker.ToolTipText = $"Party: {m.Name} @ ({m.X},{m.Y})";
+                    }
+                    else
+                    {
+                        var newMarker = new MapObjectViewModel(id, id, MapObjectType.PlayerOther, m.X, m.Y)
+                        {
+                            OwnerName = m.Name,
+                            Color = Brushes.DodgerBlue,
+                            Size = 7,
+                            ToolTipText = $"Party: {m.Name} @ ({m.X},{m.Y})"
+                        };
+                        newMarker.UpdatePosition(m.X, m.Y, MapScale);
+                        if (_mapObjectDictionary.TryAdd(id, newMarker))
+                        {
+                            MapObjects.Add(newMarker);
+                        }
+                    }
+                }
+
+                foreach (var name in _partyMarkerIds.Keys.ToList())
+                {
+                    if (present.Contains(name)) continue;
+                    if (_partyMarkerIds.TryGetValue(name, out ushort id) && _mapObjectDictionary.TryRemove(id, out var stale))
+                    {
+                        MapObjects.Remove(stale);
+                    }
+                    _partyMarkerIds.Remove(name);
+                }
+            });
         }
 
         /// <summary>
@@ -1001,6 +1181,79 @@ namespace MuOnlineConsole.GUI.ViewModels
             AddLogMessage("------------------", LogLevel.Information);
 
             UpdateSkillsDisplay();
+        }
+
+        // --- Map interaction & helper mode ---
+
+        [ObservableProperty] private bool _helperEnabled;
+        [ObservableProperty] private bool _helperPickup = true;
+        [ObservableProperty] private bool _helperPotion = true;
+        [ObservableProperty] private bool _helperRoam = true;
+
+        /// <summary>
+        /// Converts a click on the map (pixel coordinates relative to the map canvas) into a tile
+        /// and asks the client to walk there (or attack the monster under the click).
+        /// </summary>
+        public void HandleMapClick(double pixelX, double pixelY)
+        {
+            if (_client == null || !_characterState.IsInGame) return;
+            double scale = MapScale;
+            if (scale <= 0.01) return;
+
+            int tileX = (int)Math.Round(pixelX / scale);
+            int tileY = MaxMapCoordinate - (int)Math.Round(pixelY / scale);
+            if (tileX < 0 || tileY < 0 || tileX > 255 || tileY > 255)
+            {
+                _logger.LogDebug("Map click outside bounds: pixel=({X:F1},{Y:F1}) tile=({TX},{TY})", pixelX, pixelY, tileX, tileY);
+                return;
+            }
+
+            _logger.LogInformation("🖱️ Map click pixel=({PX:F1},{PY:F1}) -> tile=({TX},{TY})", pixelX, pixelY, tileX, tileY);
+            _ = _client.MapClickAsync((byte)tileX, (byte)tileY);
+        }
+
+        [RelayCommand]
+        private async Task ToggleHelper()
+        {
+            HelperEnabled = !HelperEnabled;
+            if (_client != null)
+            {
+                await _client.ProcessCommandAsync(HelperEnabled ? "farm" : "stopfarm");
+            }
+            AddLogMessage(HelperEnabled ? "🤖 Helper enabled." : "🤖 Helper disabled.", LogLevel.Information);
+        }
+
+        [RelayCommand]
+        private void ToggleHelperPickup()
+        {
+            HelperPickup = !HelperPickup;
+            AddLogMessage($"🤖 Helper pickup: {(HelperPickup ? "on" : "off")}.", LogLevel.Information);
+        }
+
+        [RelayCommand]
+        private void ToggleHelperPotion()
+        {
+            HelperPotion = !HelperPotion;
+            AddLogMessage($"🤖 Helper potions: {(HelperPotion ? "on" : "off")}.", LogLevel.Information);
+        }
+
+        [RelayCommand]
+        private void ToggleHelperRoam()
+        {
+            HelperRoam = !HelperRoam;
+            AddLogMessage($"🤖 Helper roam: {(HelperRoam ? "on" : "off")}.", LogLevel.Information);
+        }
+
+        /// <summary>Sends a raw client command (used by UI item interactions).</summary>
+        public Task SendCommandAsync(string command)
+        {
+            if (_client == null)
+            {
+                AddLogMessage("Client not initialized.", LogLevel.Error);
+                return Task.CompletedTask;
+            }
+            AddLogMessage($"CMD> {command}");
+            return _client.ProcessCommandAsync(command);
         }
 
         [RelayCommand]

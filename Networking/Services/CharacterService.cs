@@ -225,6 +225,356 @@ namespace MuOnlineConsole.Networking.Services
         }
 
         /// <summary>
+        /// Sends an item move request (move/equip/unequip/trade item).
+        /// </summary>
+        public async Task SendItemMoveAsync(byte fromStorage, byte fromSlot, byte[] itemData, byte toStorage, byte toSlot)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send item move request.");
+                return;
+            }
+            _logger.LogInformation("📦 Moving item slot {FromSlot} (storage {FromStorage}) -> slot {ToSlot} (storage {ToStorage})...", fromSlot, fromStorage, toSlot, toStorage);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildItemMoveRequestPacket(_connectionManager.Connection.Output, fromStorage, fromSlot, itemData, toStorage, toSlot)
+                );
+                _logger.LogInformation("✔️ ItemMoveRequest sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending ItemMoveRequest.");
+            }
+        }
+
+        /// <summary>
+        /// Sends an inventory item equip request (BF 20).
+        /// </summary>
+        public async Task SendInventoryItemEquipAsync(byte inventorySlot, byte value)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send equip request.");
+                return;
+            }
+            _logger.LogInformation("🧥 Sending InventoryItemEquip slot {Slot} (value {Value})...", inventorySlot, value);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildInventoryItemEquipRequestPacket(_connectionManager.Connection.Output, inventorySlot, value)
+                );
+                _logger.LogInformation("✔️ InventoryItemEquip sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending InventoryItemEquip.");
+            }
+        }
+
+        /// <summary>
+        /// Sends a consume item request (potion/jewel/fruit).
+        /// </summary>
+        public async Task SendConsumeItemAsync(byte itemSlot, byte targetSlot = 0xFF, byte fruitUsage = 0)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send consume item request.");
+                return;
+            }
+            _logger.LogInformation("🧪 Sending ConsumeItem slot {Slot} (target {Target})...", itemSlot, targetSlot);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildConsumeItemRequestPacket(_connectionManager.Connection.Output, itemSlot, targetSlot, fruitUsage)
+                );
+                _logger.LogInformation("✔️ ConsumeItem sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending ConsumeItem.");
+            }
+        }
+
+        /// <summary>
+        /// Sends a drop item request.
+        /// </summary>
+        public async Task SendDropItemAsync(byte x, byte y, byte itemSlot)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot drop item.");
+                return;
+            }
+            _logger.LogInformation("🗑️ Dropping item slot {Slot} at ({X},{Y})...", itemSlot, x, y);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildDropItemRequestPacket(_connectionManager.Connection.Output, x, y, itemSlot)
+                );
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while dropping item.");
+            }
+        }
+
+        /// <summary>
+        /// Sends a respawn request after death.
+        /// </summary>
+        public async Task SendRespawnRequestAsync()
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot respawn.");
+                return;
+            }
+            _logger.LogInformation("⚰️ Sending respawn request...");
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildRespawnRequestPacket(_connectionManager.Connection.Output)
+                );
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending respawn request.");
+            }
+        }
+
+        /// <summary>
+        /// Sends a party invite response (accept/decline).
+        /// </summary>
+        public async Task SendPartyInviteResponseAsync(bool accepted, ushort requesterId)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send party response.");
+                return;
+            }
+            _logger.LogInformation("👥 Sending PartyInviteResponse accepted={Accepted} requester={Requester}...", accepted, requesterId);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildPartyInviteResponsePacket(_connectionManager.Connection.Output, accepted, requesterId)
+                );
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending PartyInviteResponse.");
+            }
+        }
+
+        /// <summary>
+        /// Requests the current party list.
+        /// </summary>
+        public async Task SendPartyListRequestAsync()
+        {
+            if (!_connectionManager.IsConnected) return;
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildPartyListRequestPacket(_connectionManager.Connection.Output)
+                );
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while requesting party list.");
+            }
+        }
+
+        /// <summary>
+        /// Requests a full inventory refresh.
+        /// </summary>
+        public async Task SendInventoryRequestAsync()
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot request inventory.");
+                return;
+            }
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildInventoryRequestPacket(_connectionManager.Connection.Output)
+                );
+                _logger.LogInformation("🎒 Inventory request sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while requesting inventory.");
+            }
+        }
+
+        /// <summary>
+        /// Sends a buy-from-NPC request.
+        /// </summary>
+        public async Task SendBuyItemFromNpcAsync(byte npcItemSlot)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send buy request.");
+                return;
+            }
+            _logger.LogInformation("🛒 Sending BuyItemFromNpc slot {Slot}...", npcItemSlot);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildBuyItemFromNpcRequestPacket(_connectionManager.Connection.Output, npcItemSlot)
+                );
+                _logger.LogInformation("✔️ BuyItemFromNpc sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending BuyItemFromNpc.");
+            }
+        }
+
+        /// <summary>
+        /// Sends a sell-to-NPC request.
+        /// </summary>
+        public async Task SendSellItemToNpcAsync(byte inventorySlot)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send sell request.");
+                return;
+            }
+            _logger.LogInformation("💰 Sending SellItemToNpc slot {Slot}...", inventorySlot);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildSellItemToNpcRequestPacket(_connectionManager.Connection.Output, inventorySlot)
+                );
+                _logger.LogInformation("✔️ SellItemToNpc sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending SellItemToNpc.");
+            }
+        }
+
+        /// <summary>
+        /// Sends a trade request to another player.
+        /// </summary>
+        public async Task SendTradeRequestAsync(ushort playerId)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send trade request.");
+                return;
+            }
+            _logger.LogInformation("🤝 Sending TradeRequest to player {PlayerId}...", playerId);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildTradeRequestPacket(_connectionManager.Connection.Output, playerId)
+                );
+                _logger.LogInformation("✔️ TradeRequest sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending TradeRequest.");
+            }
+        }
+
+        /// <summary>
+        /// Sends a trade request response (accept/decline).
+        /// </summary>
+        public async Task SendTradeResponseAsync(bool accepted)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send trade response.");
+                return;
+            }
+            _logger.LogInformation("🤝 Sending TradeResponse accepted={Accepted}...", accepted);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildTradeRequestResponsePacket(_connectionManager.Connection.Output, accepted)
+                );
+                _logger.LogInformation("✔️ TradeResponse sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending TradeResponse.");
+            }
+        }
+
+        /// <summary>
+        /// Sends the amount of zen to put into the trade.
+        /// </summary>
+        public async Task SendSetTradeMoneyAsync(uint amount)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send trade money.");
+                return;
+            }
+            _logger.LogInformation("💰 Sending SetTradeMoney {Amount}...", amount);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildSetTradeMoneyPacket(_connectionManager.Connection.Output, amount)
+                );
+                _logger.LogInformation("✔️ SetTradeMoney sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending SetTradeMoney.");
+            }
+        }
+
+        /// <summary>
+        /// Sends the trade button state (accept/confirm).
+        /// </summary>
+        public async Task SendTradeButtonStateAsync(byte state)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send trade button state.");
+                return;
+            }
+            _logger.LogInformation("🤝 Sending TradeButtonState {State}...", state);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildTradeButtonStatePacket(_connectionManager.Connection.Output, state)
+                );
+                _logger.LogInformation("✔️ TradeButtonState sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending TradeButtonState.");
+            }
+        }
+
+        /// <summary>
+        /// Sends a trade cancel request.
+        /// </summary>
+        public async Task SendTradeCancelAsync()
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send trade cancel.");
+                return;
+            }
+            _logger.LogInformation("🤝 Sending TradeCancel...");
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildTradeCancelPacket(_connectionManager.Connection.Output)
+                );
+                _logger.LogInformation("✔️ TradeCancel sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending TradeCancel.");
+            }
+        }
+
+        /// <summary>
         /// Sends a request to the server to play an animation.
         /// </summary>
         /// <param name="rotation">The rotation direction for the animation.</param>

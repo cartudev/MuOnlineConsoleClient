@@ -97,6 +97,91 @@ namespace MuOnlineConsole.Client
         public byte InventoryExpansionState { get; set; } = 0;
         public uint InventoryZen { get; set; } = 0;
 
+        // Trade state
+        public bool TradeActive { get; set; } = false;
+        public string? TradePartner { get; set; }
+        public uint TradePartnerMoney { get; set; } = 0;
+        public uint MyTradeMoney { get; set; } = 0;
+        private readonly ConcurrentDictionary<byte, byte[]> _tradeItems = new();
+        public IReadOnlyDictionary<byte, byte[]> TradeItems => new ReadOnlyDictionary<byte, byte[]>(_tradeItems.ToDictionary(kv => kv.Key, kv => kv.Value));
+
+        // Party
+        public sealed class PartyMemberInfo
+        {
+            public string Name { get; init; } = string.Empty;
+            public byte Index { get; init; }
+            public byte MapId { get; init; }
+            public byte X { get; init; }
+            public byte Y { get; init; }
+            public uint Health { get; init; }
+            public uint MaximumHealth { get; init; }
+        }
+
+        private readonly ConcurrentDictionary<string, PartyMemberInfo> _partyMembers = new(StringComparer.OrdinalIgnoreCase);
+        public IReadOnlyCollection<PartyMemberInfo> PartyMembers => _partyMembers.Values.ToList();
+        public bool IsPartyMember(string name) => !string.IsNullOrEmpty(name) && _partyMembers.ContainsKey(name);
+
+        public void SetPartyMembers(IEnumerable<PartyMemberInfo> members)
+        {
+            _partyMembers.Clear();
+            foreach (var m in members)
+            {
+                if (!string.IsNullOrWhiteSpace(m.Name)) _partyMembers[m.Name] = m;
+            }
+        }
+
+        public void ClearParty() => _partyMembers.Clear();
+
+        // Pending item moves, so the inventory can be updated from the server confirmations.
+        public sealed record PendingItemMove(byte FromStorage, byte FromSlot, byte ToStorage, byte ToSlot);
+
+        private readonly System.Collections.Concurrent.ConcurrentQueue<PendingItemMove> _pendingItemMoves = new();
+        public void EnqueueItemMove(PendingItemMove move) => _pendingItemMoves.Enqueue(move);
+
+        /// <summary>Applies a confirmed item move to the local inventory state.</summary>
+        public void ApplyItemMoved(byte targetStorage, byte targetSlot, byte[] itemData)
+        {
+            PendingItemMove? move = null;
+            while (_pendingItemMoves.TryDequeue(out var candidate))
+            {
+                move = candidate;
+                break;
+            }
+
+            if (move != null && move.FromStorage == 0)
+            {
+                RemoveInventoryItem(move.FromSlot);
+            }
+
+            if (targetStorage == 0)
+            {
+                AddOrUpdateInventoryItem(targetSlot, itemData);
+            }
+        }
+
+        public void ApplyItemMoveFailed()
+        {
+            _pendingItemMoves.TryDequeue(out _);
+        }
+
+        // Open NPC store (merchant) contents
+        public byte StoreWindowType { get; set; } = 0;
+        private readonly ConcurrentDictionary<byte, byte[]> _storeItems = new();
+        public IReadOnlyDictionary<byte, byte[]> StoreItems => new ReadOnlyDictionary<byte, byte[]>(_storeItems.ToDictionary(kv => kv.Key, kv => kv.Value));
+        public void ClearStore() => _storeItems.Clear();
+        public void AddStoreItem(byte slot, byte[] itemData) => _storeItems[slot] = itemData;
+
+        public void AddOrUpdateTradeItem(byte slot, byte[] itemData) => _tradeItems[slot] = itemData;
+        public void RemoveTradeItem(byte slot) => _tradeItems.TryRemove(slot, out _);
+        public void ClearTrade()
+        {
+            TradeActive = false;
+            TradePartner = null;
+            TradePartnerMoney = 0;
+            MyTradeMoney = 0;
+            _tradeItems.Clear();
+        }
+
         // Constants for Item Data Parsing (based on ItemSerializer.cs, Season 6 assumed)
         private const byte LuckFlagBit = 4;
         private const byte SkillFlagBit = 128;
