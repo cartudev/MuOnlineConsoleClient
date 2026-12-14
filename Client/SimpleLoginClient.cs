@@ -304,6 +304,7 @@ namespace MuOnlineConsole.Client
             _viewModel.AddLogMessage("🧍 Character list received. Select a character in the UI.", LogLevel.Information);
             _currentState = ClientConnectionState.ConnectedToGameServer;
             _viewModel.UpdateConnectionState(_currentState);
+            _viewModel.AutoSelectCharacter(_lastCharacterName);
             return Task.CompletedTask;
         }
 

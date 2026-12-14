@@ -596,6 +596,34 @@ namespace MuOnlineConsole.GUI.ViewModels
         /// Displays the list of characters in the UI.
         /// </summary>
         /// <param name="characters">The list of character name and class pairs.</param>
+        /// <summary>
+        /// Selects the character automatically after the list arrives (the last used one, or the
+        /// first). Reconnects used to stop here and the server drops idle character-select sessions.
+        /// </summary>
+        public void AutoSelectCharacter(string? preferredName = null)
+        {
+            Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (CharacterList.Count == 0 || CurrentState != ClientConnectionState.ConnectedToGameServer)
+                {
+                    return;
+                }
+
+                var target = (!string.IsNullOrWhiteSpace(preferredName)
+                        ? CharacterList.FirstOrDefault(c => string.Equals(c.Name, preferredName, StringComparison.OrdinalIgnoreCase))
+                        : null)
+                    ?? CharacterList[0];
+
+                SelectedCharacter = target;
+                SelectCharacterCommand.NotifyCanExecuteChanged();
+                if (CanSelectCharacter)
+                {
+                    AddLogMessage($"🧍 Auto-seleccionando {target.Name}...", LogLevel.Information);
+                    SelectCharacterCommand.Execute(null);
+                }
+            });
+        }
+
         public void DisplayCharacterList(List<(string Name, CharacterClassNumber Class)> characters)
         {
             Dispatcher.UIThread.InvokeAsync(() =>
