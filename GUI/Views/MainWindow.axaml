@@ -762,6 +762,12 @@
                                         Content="Centrar"
                                         Click="OnCenterMapClick"
                                         ToolTip.Tip="Centra el mapa en el personaje (una vez)."/>
+                                <ToggleButton Theme="{StaticResource SecondaryButton}"
+                                              Padding="10,5"
+                                              Content="Seguir"
+                                              IsChecked="{Binding FollowMapPlayer, Mode=TwoWay}"
+                                              Click="OnFollowToggleClick"
+                                              ToolTip.Tip="Autocentrar el mapa en el personaje mientras camina. Se apaga al panear a mano."/>
                             </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6"
                                         HorizontalAlignment="Right" VerticalAlignment="Center">

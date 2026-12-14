@@ -406,6 +406,15 @@ namespace MuOnlineConsole.GUI.Views
             return CenterMapOn(player.X, player.Y);
         }
 
+        private void OnFollowToggleClick(object? sender, RoutedEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
+            if (sender is not ToggleButton { IsChecked: true }) return;
+
+            _initialCenterDone = true;
+            CenterMapOnPlayer();
+        }
+
         private void OnCenterMapClick(object? sender, RoutedEventArgs e)
         {
             if (DataContext is not MainWindowViewModel vm) return;
