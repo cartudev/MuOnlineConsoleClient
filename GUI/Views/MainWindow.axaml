@@ -730,32 +730,39 @@
                             BorderThickness="0,0,0,1"
                             Padding="5,5,5,10"
                             Margin="0,0,0,10">
-                        <Grid ColumnDefinitions="Auto,Auto,*,Auto">
-                            <Button Grid.Column="0" 
-                                    Theme="{StaticResource GameActionButton}"
-                                    Command="{Binding ZoomInMapCommand}"
-                                    Padding="10,5">
-                                <StackPanel Orientation="Horizontal" Spacing="5">
-                                    <PathIcon Data="M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z" Width="12" Height="12"/>
-                                    <TextBlock Text="Zoom In"/>
-                                </StackPanel>
-                            </Button>
-                            <Button Grid.Column="1" 
-                                    Theme="{StaticResource GameActionButton}"
-                                    Command="{Binding ZoomOutMapCommand}"
-                                    Margin="8,0,0,0"
-                                    Padding="10,5">
-                                <StackPanel Orientation="Horizontal" Spacing="5">
-                                    <PathIcon Data="M19,13H5V11H19V13Z" Width="12" Height="12"/>
-                                    <TextBlock Text="Zoom Out"/>
-                                </StackPanel>
-                            </Button>
-                            <Button Grid.Column="1"
-                                    Theme="{StaticResource SecondaryButton}"
-                                    Command="{Binding ResetMapZoomCommand}"
-                                    Margin="96,0,0,0"
-                                    Padding="10,5"
-                                    Content="Ajustar"/>
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Button Theme="{StaticResource GameActionButton}"
+                                        Command="{Binding ZoomInMapCommand}"
+                                        Padding="10,5">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <PathIcon Data="M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z" Width="12" Height="12"/>
+                                        <TextBlock Text="Zoom In"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Theme="{StaticResource GameActionButton}"
+                                        Command="{Binding ZoomOutMapCommand}"
+                                        Padding="10,5">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <PathIcon Data="M19,13H5V11H19V13Z" Width="12" Height="12"/>
+                                        <TextBlock Text="Zoom Out"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Theme="{StaticResource SecondaryButton}"
+                                        Command="{Binding ResetMapZoomCommand}"
+                                        Padding="10,5"
+                                        Content="Ajustar"/>
+                                <ToggleButton IsChecked="{Binding EraserMode, Mode=TwoWay}"
+                                              Theme="{StaticResource SecondaryButton}"
+                                              Padding="10,5"
+                                              Content="Goma"
+                                              ToolTip.Tip="Click o arrastrá en el mapa para borrar una detección naranja. Al volver a caminar se detecta de nuevo."/>
+                                <Button Theme="{StaticResource SecondaryButton}"
+                                        Padding="10,5"
+                                        Content="Centrar"
+                                        Click="OnCenterMapClick"
+                                        ToolTip.Tip="Centra el mapa en el personaje (una vez)."/>
+                            </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6"
                                         HorizontalAlignment="Right" VerticalAlignment="Center">
                                 <TextBlock Text="Skill:" VerticalAlignment="Center" Foreground="{StaticResource ThemeLightBrush}" FontSize="11"/>
@@ -807,7 +814,11 @@
                         <StackPanel Orientation="Horizontal" Spacing="14">
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <Border Width="10" Height="10" Background="#C83535" CornerRadius="2" VerticalAlignment="Center"/>
-                                <TextBlock Text="Walls" FontSize="11" Foreground="{StaticResource ThemeLightBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="Paredes" FontSize="11" Foreground="{StaticResource ThemeLightBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Border Width="10" Height="10" Background="#D2691E" CornerRadius="2" VerticalAlignment="Center"/>
+                                <TextBlock Text="Detectadas (goma)" FontSize="11" Foreground="{StaticResource ThemeLightBrush}" VerticalAlignment="Center"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <Ellipse Width="10" Height="10" Fill="Yellow" VerticalAlignment="Center"/>
@@ -855,19 +866,62 @@
                                 </Border.Background>
                             </Border>
                             
-                            <ScrollViewer x:Name="MapViewport"
-                                          HorizontalScrollBarVisibility="Auto"
-                                          VerticalScrollBarVisibility="Auto"
-                                          HorizontalContentAlignment="Center"
-                                          VerticalContentAlignment="Center">
-                                <Border BorderBrush="{StaticResource ThemeAccentBrush}" 
-                                        BorderThickness="2" 
-                                        CornerRadius="4"
-                                        ClipToBounds="True">
-                                    <Grid x:Name="MapRootGrid"
-                                          PointerPressed="OnMapPointerPressed"
-                                          Background="Transparent"
-                                          Cursor="Hand">
+                            <Grid RowDefinitions="22,*" ColumnDefinitions="34,*" Background="Transparent">
+                                        <!-- Coordinate rulers: X across the top, server Y down the left -->
+                                        <Border Grid.Row="0" Grid.Column="0" Background="#33101018"/>
+                                        <ItemsControl Grid.Row="0" Grid.Column="1"
+                                                      ItemsSource="{Binding MapTopRuler}"
+                                                      Height="22"
+                                                      ClipToBounds="True">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate><Canvas/></ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.Styles>
+                                                <Style Selector="ItemsControl > ContentPresenter">
+                                                    <Setter Property="Canvas.Left" Value="{Binding Pixel}"/>
+                                                </Style>
+                                            </ItemsControl.Styles>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Label}" FontSize="8" Foreground="#CCFFD24A" Margin="2,1,0,0"/>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <ItemsControl Grid.Row="1" Grid.Column="0"
+                                                      ItemsSource="{Binding MapLeftRuler}"
+                                                      Width="34"
+                                                      ClipToBounds="True">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate><Canvas/></ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.Styles>
+                                                <Style Selector="ItemsControl > ContentPresenter">
+                                                    <Setter Property="Canvas.Top" Value="{Binding Pixel}"/>
+                                                </Style>
+                                            </ItemsControl.Styles>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Label}" FontSize="8" Foreground="#CCFFD24A" Margin="2,0,0,0"/>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <ScrollViewer Grid.Row="1" Grid.Column="1"
+                                                      x:Name="MapViewport"
+                                                      HorizontalScrollBarVisibility="Auto"
+                                                      VerticalScrollBarVisibility="Auto"
+                                                      HorizontalContentAlignment="Center"
+                                                      VerticalContentAlignment="Center">
+                                            <Border BorderBrush="{StaticResource ThemeAccentBrush}"
+                                                    BorderThickness="2"
+                                                    CornerRadius="4"
+                                                    ClipToBounds="True">
+                                        <Grid x:Name="MapRootGrid"
+                                              PointerPressed="OnMapPointerPressed"
+                                              PointerMoved="OnMapPointerMoved"
+                                              PointerReleased="OnMapPointerReleased"
+                                              Background="Transparent"
+                                              Cursor="Hand">
                                         <!-- Map Base Image -->
                                         <Image x:Name="MapBaseImage"
                                                Source="avares://MuOnlineConsole/Assets/Maps/Lorencia.webp"
@@ -904,72 +958,28 @@
 
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate DataType="vm:MapObjectViewModel">
-                                                    <Grid>
-                                                        <!-- Glow effect for objects -->
-                                                        <Ellipse Width="{Binding Size, Converter={x:Static converters:NumberConverters.MultiplyByTwo}}" 
-                                                                 Height="{Binding Size, Converter={x:Static converters:NumberConverters.MultiplyByTwo}}"
-                                                                 Opacity="0.3"
-                                                                 StrokeThickness="0">
-                                                            <Ellipse.Fill>
-                                                                <RadialGradientBrush>
-                                                                    <GradientStop Offset="0" Color="{Binding Color}"/>
-                                                                    <GradientStop Offset="1" Color="#00FFFFFF"/>
-                                                                </RadialGradientBrush>
-                                                            </Ellipse.Fill>
-                                                            <Ellipse.RenderTransform>
-                                                                <TransformGroup>
-                                                                    <TranslateTransform X="{Binding MapX, Converter={x:Static converters:NumberConverters.SubtractOne}}" 
-                                                                                        Y="{Binding MapY, Converter={x:Static converters:NumberConverters.SubtractOne}}"/>
-                                                                    <TransformGroup>
-                                                                        <ScaleTransform ScaleX="1.5" ScaleY="1.5"/>
-                                                                        <TranslateTransform X="{Binding Size, Converter={x:Static converters:NumberConverters.DivideByTwo}}" 
-                                                                                            Y="{Binding Size, Converter={x:Static converters:NumberConverters.DivideByTwo}}"/>
-                                                                    </TransformGroup>
-                                                                </TransformGroup>
-                                                            </Ellipse.RenderTransform>
-                                                        </Ellipse>
-                                                        
-                                                        <!-- Shadow for better visibility -->
-                                                        <Ellipse Width="{Binding Size}" 
-                                                                 Height="{Binding Size}"
-                                                                 Fill="Black" 
-                                                                 Opacity="0.5"
-                                                                 Margin="1.5,1.5,0,0">
-                                                            <Ellipse.RenderTransform>
-                                                                <TranslateTransform X="{Binding MapX}" 
-                                                                                    Y="{Binding MapY}"/>
-                                                            </Ellipse.RenderTransform>
-                                                        </Ellipse>
-                                                        
-                                                        <!-- Main indicator -->
-                                                        <Ellipse Width="{Binding Size}" 
-                                                                 Height="{Binding Size}"
-                                                                 Stroke="White"
-                                                                 StrokeThickness="1.5"
-                                                                 ToolTip.Tip="{Binding ToolTipText}">
-                                                            <Ellipse.Fill>
-                                                                <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
-                                                                    <GradientStop Offset="0" Color="{Binding Color}"/>
-                                                                    <GradientStop Offset="1" Color="#FFFFFF"/>
-                                                                </LinearGradientBrush>
-                                                            </Ellipse.Fill>
-                                                            <Ellipse.Effect>
-                                                                <DropShadowEffect OffsetX="0" OffsetY="0" BlurRadius="10" Color="{Binding Color}" />
-                                                            </Ellipse.Effect>
-                                                            <Ellipse.RenderTransform>
-                                                                <TranslateTransform X="{Binding MapX}" Y="{Binding MapY}"/>
-                                                            </Ellipse.RenderTransform>
-                                                        </Ellipse>
-                                                    </Grid>
+                                                    <!-- One filled cell per object: the legend colors show up as map tiles. -->
+                                                    <Rectangle Width="{Binding CellSize}"
+                                                               Height="{Binding CellSize}"
+                                                               Fill="{Binding Color}"
+                                                               Stroke="{Binding Color}"
+                                                               StrokeThickness="1"
+                                                               Opacity="0.45"
+                                                               ToolTip.Tip="{Binding ToolTipText}">
+                                                        <Rectangle.RenderTransform>
+                                                            <TranslateTransform X="{Binding MapX}" Y="{Binding MapY}"/>
+                                                        </Rectangle.RenderTransform>
+                                                    </Rectangle>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
 
                                         <!-- Anchor layer for the map context menu -->
                                         <Canvas x:Name="MapMenuAnchorLayer" IsHitTestVisible="False"/>
+                                        </Grid>
+                                            </Border>
+                                        </ScrollViewer>
                                     </Grid>
-                                </Border>
-                            </ScrollViewer>
                         </Grid>
                     </Border>
                 </DockPanel>

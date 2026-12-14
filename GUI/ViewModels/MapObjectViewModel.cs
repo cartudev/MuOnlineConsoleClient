@@ -18,6 +18,8 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty] private double _mapX;
         [ObservableProperty] private double _mapY;
         [ObservableProperty] private double _size = 5;
+        /// <summary>Side of the colored cell drawn on the map (one tile).</summary>
+        [ObservableProperty] private double _cellSize = 1;
         [ObservableProperty] private IBrush _color = Brushes.Gray;
         [ObservableProperty] private string? _toolTipText;
 
@@ -68,6 +70,7 @@ namespace MuOnlineConsole.GUI.ViewModels
             double newMapX = x * scale;
             // The server's Y grows upwards (Y=149 is above Y=107), so a higher Y is drawn higher.
             double newMapY = (MaxMapCoordinate - y) * scale;
+            CellSize = Math.Max(1, scale);
 
             // Console.WriteLine($"[MapObj UpdatePosition] ID {Id:X4}: Input Pos=({x},{y}), Scale={scale:F2}. Calculated MapPos=({newMapX:F2},{newMapY:F2})");
 
@@ -96,6 +99,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         {
             double newMapX = OriginalX * newScale;
             double newMapY = (MaxMapCoordinate - OriginalY) * newScale;
+            CellSize = Math.Max(1, newScale);
 
             // Console.WriteLine($"[MapObj UpdateScale] ID {Id:X4}: OriginalPos=({OriginalX},{OriginalY}), NewScale={newScale:F2}. Calculated MapPos=({newMapX:F2},{newMapY:F2})");
 

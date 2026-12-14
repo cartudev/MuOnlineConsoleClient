@@ -138,6 +138,7 @@ namespace MuOnlineConsole.GUI.Views
                         if (DataContext is MainWindowViewModel vm)
                         {
                             vm.UpdateMapContainerSize(new Size(e.NewSize.Width, e.NewSize.Height));
+                            UpdateRulers();
                         }
                     };
                 }
@@ -167,6 +168,7 @@ namespace MuOnlineConsole.GUI.Views
         }
 
         private bool _suppressMapScroll;
+        private readonly HashSet<(int X, int Y)> _erasedThisDrag = new();
         private double _lastPinchScale = 1.0;
         private MuOnlineConsole.Core.Input.LinuxTouchpadPinch? _touchpadPinch;
         private DateTime _lastPinchAt = DateTime.MinValue;
@@ -375,55 +377,67 @@ namespace MuOnlineConsole.GUI.Views
         private double _lastMapScale = double.NaN;
 
         /// <summary>Centers the map scroll view on a point given in map pixels.</summary>
-        private void CenterMapOn(double mapX, double mapY)
+
+        private bool CenterMapOn(double mapX, double mapY)
         {
             var viewport = this.FindControl<ScrollViewer>("MapViewport");
-            if (viewport == null || viewport.Viewport.Width <= 1 || viewport.Viewport.Height <= 1) return;
+            if (viewport == null || viewport.Viewport.Width <= 1 || viewport.Viewport.Height <= 1) return false;
 
             // The extent is stale right after a zoom/scale change; force a layout pass so the
             // clamp uses the new map size instead of centering against the old one.
             viewport.UpdateLayout();
 
-            double offsetX = Math.Clamp(mapX - (viewport.Viewport.Width / 2), 0, Math.Max(0, viewport.Extent.Width - viewport.Viewport.Width));
-            double offsetY = Math.Clamp(mapY - (viewport.Viewport.Height / 2), 0, Math.Max(0, viewport.Extent.Height - viewport.Viewport.Height));
-
-            _logger?.LogDebug("CAMERA center=({CX:F0},{CY:F0}) offset=({OX:F0},{OY:F0}) extent=({EW:F0}x{EH:F0}) viewport=({VW:F0}x{VH:F0})",
-                mapX, mapY, offsetX, offsetY, viewport.Extent.Width, viewport.Extent.Height, viewport.Viewport.Width, viewport.Viewport.Height);
+            double contentX = mapX;
+            double contentY = mapY;
+            double offsetX = Math.Clamp(contentX - (viewport.Viewport.Width / 2), 0, Math.Max(0, viewport.Extent.Width - viewport.Viewport.Width));
+            double offsetY = Math.Clamp(contentY - (viewport.Viewport.Height / 2), 0, Math.Max(0, viewport.Extent.Height - viewport.Viewport.Height));
 
             _suppressMapScroll = true;
             viewport.Offset = new Vector(offsetX, offsetY);
             Dispatcher.UIThread.Post(() => _suppressMapScroll = false, DispatcherPriority.Background);
+            Dispatcher.UIThread.Post(UpdateRulers, DispatcherPriority.Background);
+            return true;
         }
 
-        private void CenterMapOnPlayer()
+        private bool CenterMapOnPlayer()
+        {
+            if (DataContext is not MainWindowViewModel vm) return false;
+            var player = vm.PlayerMapPoint;
+            return CenterMapOn(player.X, player.Y);
+        }
+
+        private void OnCenterMapClick(object? sender, RoutedEventArgs e)
         {
             if (DataContext is not MainWindowViewModel vm) return;
-            var player = vm.PlayerMapPoint;
-            CenterMapOn(player.X, player.Y);
+            vm.FollowMapPlayer = false;
+            CenterMapOnPlayer();
+            _initialCenterDone = true;
         }
+
+        private bool _initialCenterDone;
 
         private void ViewModel_MapCenterRequested(object? sender, (double X, double Y) position)
         {
             if (DataContext is not MainWindowViewModel vm) return;
 
-            if (vm.FollowMapPlayer)
+            // Follow is off by default: walking must not yank the camera back to the player.
+            // We only center once (login / first time the map is shown) or when the user asks.
+            if (vm.FollowMapPlayer || !_initialCenterDone)
             {
-                CenterMapOn(position.X, position.Y);
-                return;
+                if (CenterMapOn(position.X, position.Y))
+                {
+                    _initialCenterDone = true;
+                }
             }
+        }
 
-            // The user is panning: keep their view, but bring the player back if it left the screen.
+        /// <summary>Rebuilds the top/left coordinate rulers for the current zoom and scroll.</summary>
+        private void UpdateRulers()
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
             var viewport = this.FindControl<ScrollViewer>("MapViewport");
-            if (viewport == null || viewport.Viewport.Width <= 1) return;
-
-            double screenX = position.X - viewport.Offset.X;
-            double screenY = position.Y - viewport.Offset.Y;
-            const double margin = 48;
-            if (screenX < margin || screenY < margin ||
-                screenX > viewport.Viewport.Width - margin || screenY > viewport.Viewport.Height - margin)
-            {
-                CenterMapOn(position.X, position.Y);
-            }
+            if (viewport == null) return;
+            vm.UpdateMapRulers(viewport.Offset.X, viewport.Offset.Y, viewport.Viewport.Width, viewport.Viewport.Height);
         }
 
         private void ViewModel_MapPanRequested(object? sender, (double Dx, double Dy) delta)
@@ -436,6 +450,7 @@ namespace MuOnlineConsole.GUI.Views
                 Math.Clamp(viewport.Offset.X + delta.Dx, 0, Math.Max(0, viewport.Extent.Width - viewport.Viewport.Width)),
                 Math.Clamp(viewport.Offset.Y + delta.Dy, 0, Math.Max(0, viewport.Extent.Height - viewport.Viewport.Height)));
             Dispatcher.UIThread.Post(() => _suppressMapScroll = false, DispatcherPriority.Background);
+            Dispatcher.UIThread.Post(UpdateRulers, DispatcherPriority.Background);
         }
 
         private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -447,6 +462,12 @@ namespace MuOnlineConsole.GUI.Views
             double oldScale = _lastMapScale;
             _lastMapScale = newScale;
             if (double.IsNaN(oldScale) || oldScale <= 0.01 || Math.Abs(newScale - oldScale) < 0.001) return;
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                this.FindControl<ScrollViewer>("MapViewport")?.UpdateLayout();
+                UpdateRulers();
+            }, DispatcherPriority.Background);
 
             if (vm.FollowMapPlayer)
             {
@@ -478,19 +499,20 @@ namespace MuOnlineConsole.GUI.Views
 
         private void MapViewport_ScrollChanged(object? sender, ScrollChangedEventArgs e)
         {
-            if (_suppressMapScroll) return;
             if (DataContext is not MainWindowViewModel vm) return;
+            UpdateRulers();
+            if (_suppressMapScroll) return;
 
             // A zoom or a window resize changes the extent. If the player is being followed, wait for
             // the new layout and center again (the extent is only known after the layout pass).
             if (Math.Abs(e.ExtentDelta.X) > 0.01 || Math.Abs(e.ExtentDelta.Y) > 0.01)
             {
-                if (vm.FollowMapPlayer)
+                if (vm.FollowMapPlayer || !_initialCenterDone)
                 {
                     Dispatcher.UIThread.Post(() =>
                     {
                         this.FindControl<ScrollViewer>("MapViewport")?.UpdateLayout();
-                        CenterMapOnPlayer();
+                        if (CenterMapOnPlayer()) _initialCenterDone = true;
                     }, DispatcherPriority.Background);
                 }
 
@@ -518,8 +540,9 @@ namespace MuOnlineConsole.GUI.Views
             Add($"Caminar a ({tileX},{tileY})", () => _ = vm.SendCommandAsync($"walkto {tileX} {tileY}"));
             Add("Centrar en el personaje", () =>
             {
-                vm.FollowMapPlayer = true;
+                vm.FollowMapPlayer = false;
                 CenterMapOnPlayer();
+                _initialCenterDone = true;
             }, separatorAfter: true);
             Add($"Marcar ({tileX},{tileY}) como bloqueado", () => _ = vm.SendCommandAsync($"block {tileX} {tileY}"));
             Add($"Desmarcar ({tileX},{tileY})", () => _ = vm.SendCommandAsync($"unblock {tileX} {tileY}"));
@@ -864,31 +887,14 @@ namespace MuOnlineConsole.GUI.Views
             if (sender is not Control mapRoot) return;
 
             var point = e.GetPosition(mapRoot);
-            var mapImage = this.FindControl<Image>("MapBaseImage");
-            if (mapImage == null || mapImage.Bounds.Width <= 1 || mapImage.Bounds.Height <= 1) return;
             bool rightClick = e.GetCurrentPoint(mapRoot).Properties.IsRightButtonPressed;
-
-            // Use the real rendered geometry of the map image (accounts for margins, scroll and
-            // any transform), instead of assuming where the image starts.
-            var origin = mapImage.TranslatePoint(new Point(0, 0), mapRoot) ?? new Point(0, 0);
-            double relX = (point.X - origin.X) / mapImage.Bounds.Width;
-            double relY = (point.Y - origin.Y) / mapImage.Bounds.Height;
-            if (relX < 0 || relX > 1 || relY < 0 || relY > 1)
+            if (!TryGetMapTile(mapRoot, point, out int tileX, out int tileY))
             {
-                Console.WriteLine($"[MAPCLICK] outside map rel=({relX:F3},{relY:F3})");
                 return;
             }
 
-            int tileX = Math.Clamp((int)Math.Floor(relX * 256), 0, 255);
-            // Higher screen rows are lower game Y: the server's Y grows upwards.
-            int tileY = Math.Clamp(255 - (int)Math.Floor(relY * 256), 0, 255);
-            double scale = vm.MapScale;
-
-            _logger?.LogInformation("MAPCLICK point=({X:F1},{Y:F1}) scale={S:F2} -> tile=({TX},{TY})",
-                point.X, point.Y, scale, tileX, tileY);
-
             var row = vm.FindScopeItemAt(tileX, tileY);
-            Console.WriteLine($"[MAPCLICK] point=({point.X:F1},{point.Y:F1}) origin=({origin.X:F1},{origin.Y:F1}) size=({mapImage.Bounds.Width:F1}x{mapImage.Bounds.Height:F1}) tile=({tileX},{tileY}) row={(row == null ? "none" : row.Kind + ":" + row.Name)}");
+            Console.WriteLine($"[MAPCLICK] tile=({tileX},{tileY}) eraser={vm.EraserMode} row={(row == null ? "none" : row.Kind + ":" + row.Name)}");
 
             if (rightClick)
             {
@@ -897,8 +903,15 @@ namespace MuOnlineConsole.GUI.Views
                 return;
             }
 
-            // A click on the map means "follow the character" again after any manual panning.
-            vm.FollowMapPlayer = true;
+            if (vm.EraserMode)
+            {
+                // Eraser: remove the learned detection so the walker detects it again.
+                e.Handled = true;
+                _erasedThisDrag.Clear();
+                _erasedThisDrag.Add((tileX, tileY));
+                _ = vm.SendCommandAsync($"unblock {tileX} {tileY}");
+                return;
+            }
 
             if (row == null)
             {
@@ -908,6 +921,43 @@ namespace MuOnlineConsole.GUI.Views
             }
 
             ShowScopeMenu(vm, row, mapRoot, point);
+        }
+
+        /// <summary>Converts a point in the map root into a server tile (X right, Y upwards).</summary>
+        private bool TryGetMapTile(Control mapRoot, Point point, out int tileX, out int tileY)
+        {
+            tileX = 0;
+            tileY = 0;
+
+            var mapImage = this.FindControl<Image>("MapBaseImage");
+            if (mapImage == null || mapImage.Bounds.Width <= 1 || mapImage.Bounds.Height <= 1) return false;
+
+            var origin = mapImage.TranslatePoint(new Point(0, 0), mapRoot) ?? new Point(0, 0);
+            double relX = (point.X - origin.X) / mapImage.Bounds.Width;
+            double relY = (point.Y - origin.Y) / mapImage.Bounds.Height;
+            if (relX < 0 || relX > 1 || relY < 0 || relY > 1) return false;
+
+            tileX = Math.Clamp((int)Math.Floor(relX * 256), 0, 255);
+            // Higher screen rows are lower game Y: the server's Y grows upwards.
+            tileY = Math.Clamp(255 - (int)Math.Floor(relY * 256), 0, 255);
+            return true;
+        }
+
+        private void OnMapPointerMoved(object? sender, PointerEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm || !vm.EraserMode) return;
+            if (sender is not Control mapRoot) return;
+            if (!e.GetCurrentPoint(mapRoot).Properties.IsLeftButtonPressed) return;
+
+            if (!TryGetMapTile(mapRoot, e.GetPosition(mapRoot), out int tileX, out int tileY)) return;
+            if (!_erasedThisDrag.Add((tileX, tileY))) return;
+
+            _ = vm.SendCommandAsync($"unblock {tileX} {tileY}");
+        }
+
+        private void OnMapPointerReleased(object? sender, PointerReleasedEventArgs e)
+        {
+            _erasedThisDrag.Clear();
         }
 
         /// <summary>

@@ -66,6 +66,13 @@ namespace MuOnlineConsole.GUI.ViewModels
         public string Position => $"({X},{Y})  d={Distance:0.0}  id {Id}";
     }
 
+    /// <summary>A coordinate label drawn on the map rulers.</summary>
+    public sealed class MapRulerTickViewModel
+    {
+        public double Pixel { get; init; }
+        public string Label { get; init; } = string.Empty;
+    }
+
     /// <summary>Item stored in the vault (warehouse), rendered on an inventory-like grid.</summary>
     public sealed class VaultItemViewModel
     {
@@ -132,6 +139,9 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty] private ObservableCollection<NpcStoreItemViewModel> _npcSellItems = new();
         [ObservableProperty] private ObservableCollection<NpcOptionViewModel> _npcDialogOptions = new();
 
+        /// <summary>When true, clicking the map erases learned collisions instead of walking.</summary>
+        [ObservableProperty] private bool _eraserMode;
+
         [ObservableProperty] private bool _showNpcSellSection = true;
         [ObservableProperty] private bool _showNpcBuySection = true;
         [ObservableProperty] private bool _hasVaultItems;
@@ -167,8 +177,8 @@ namespace MuOnlineConsole.GUI.ViewModels
         private double _mapScale = 2.1;
         [ObservableProperty] private double _mapOffsetX = 0;
         [ObservableProperty] private double _mapOffsetY = 0;
-        private const double MaxMapScale = 16.0; // higher scales allocate huge textures and can crash the renderer
-        private const double MinMapScale = 0.5;
+        private const double MaxMapScale = 32.0; // wide range for close inspection
+        private const double MinMapScale = 0.25;
         private const double ScaleStep = 1.2;
 
         [ObservableProperty]
@@ -366,7 +376,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         }
 
         /// <summary>When true the map keeps the player centered; manual scrolling turns it off.</summary>
-        private bool _followMapPlayer = true;
+        private bool _followMapPlayer = false;
         public bool FollowMapPlayer
         {
             get => _followMapPlayer;
@@ -435,6 +445,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                 _scopeManager = new ScopeManager(_loggerFactory, _characterState);
                 _inventoryScale = Math.Clamp(_settings.InventoryScale <= 0 ? 1.0 : _settings.InventoryScale, 0.5, 3.0);
             }
+
         }
 
         /// <summary>
@@ -1188,13 +1199,17 @@ namespace MuOnlineConsole.GUI.ViewModels
 
                 var learned = _client?.GetLearnedCollisions(mapId)?.ToHashSet() ?? new HashSet<(int X, int Y)>();
 
-                // Effective walls: terrain + learned object collisions.
+                // Keep learned detections separate so they can be drawn in dark orange; static
+                // terrain walls stay red.
+                var learnedBlocked = new bool[256 * 256];
                 var blocked = new bool[256 * 256];
                 for (int y = 0; y < 256; y++)
                 {
                     for (int x = 0; x < 256; x++)
                     {
-                        blocked[(y * 256) + x] = !terrain.IsWalkable(x, y) || learned.Contains((x, y));
+                        int i = (y * 256) + x;
+                        learnedBlocked[i] = learned.Contains((x, y));
+                        blocked[i] = !terrain.IsWalkable(x, y) || learnedBlocked[i];
                     }
                 }
 
@@ -1276,9 +1291,21 @@ namespace MuOnlineConsole.GUI.ViewModels
                         }
 
                         int index = ((row * 256) + x) * 4;
-                        buffer[index] = 0x35;     // B
-                        buffer[index + 1] = 0x35; // G
-                        buffer[index + 2] = 0xC8; // R
+                        if (learnedBlocked[(y * 256) + x])
+                        {
+                            // Dark orange: runtime detection (can be erased with the eraser).
+                            buffer[index] = 0x1E;     // B
+                            buffer[index + 1] = 0x69; // G
+                            buffer[index + 2] = 0xD2; // R
+                        }
+                        else
+                        {
+                            // Red: static server terrain wall.
+                            buffer[index] = 0x35;     // B
+                            buffer[index + 1] = 0x35; // G
+                            buffer[index + 2] = 0xC8; // R
+                        }
+
                         buffer[index + 3] = 0xFF; // A
                     }
                 }
@@ -1394,19 +1421,65 @@ namespace MuOnlineConsole.GUI.ViewModels
         {
             OnPropertyChanged(nameof(MapWidth));
             OnPropertyChanged(nameof(MapHeight));
-            _mapGridBrush = BuildMapGridBrush(newValue);
+            int step = ComputeGridStep(newValue);
+            _mapGridBrush = BuildMapGridBrush(newValue, step);
             OnPropertyChanged(nameof(MapGridBrush));
             UpdateAllMapObjectScales();
         }
 
-        private IBrush _mapGridBrush = BuildMapGridBrush(2.1);
+        private IBrush _mapGridBrush = BuildMapGridBrush(2.1, 10);
 
-        /// <summary>Grid brush with one line per map tile (every 5 tiles when zoomed out).</summary>
+        /// <summary>Grid brush. One line every <see cref="MapGridStep"/> tiles.</summary>
         public IBrush MapGridBrush => _mapGridBrush;
 
-        private static IBrush BuildMapGridBrush(double scale)
+        [ObservableProperty] private int _mapGridStep = 10;
+        public ObservableCollection<MapRulerTickViewModel> MapTopRuler { get; } = new();
+        public ObservableCollection<MapRulerTickViewModel> MapLeftRuler { get; } = new();
+
+        /// <summary>Picks the smallest step that leaves enough pixels between labels.</summary>
+        private static int ComputeGridStep(double scale)
         {
-            double cell = Math.Max(6.0, scale * (scale < 4 ? 5 : 1));
+            foreach (int candidate in new[] { 1, 2, 5, 10, 20, 50, 100 })
+            {
+                if (scale * candidate >= 36) return candidate;
+            }
+
+            return 100;
+        }
+
+        /// <summary>
+        /// Rebuilds the viewport rulers for the visible range. Positions are in viewport pixels, so
+        /// they stay fixed on screen and follow the zoom/scroll (unlike ticks inside the map).
+        /// </summary>
+        public void UpdateMapRulers(double offsetX, double offsetY, double viewportWidth, double viewportHeight)
+        {
+            if (viewportWidth <= 1 || viewportHeight <= 1 || MapScale <= 0.01) return;
+
+            double scale = MapScale;
+            int step = ComputeGridStep(scale);
+            MapGridStep = step;
+
+            int firstX = Math.Max(0, (int)Math.Floor(offsetX / scale / step) * step);
+            int lastX = Math.Min(255, (int)Math.Ceiling((offsetX + viewportWidth) / scale));
+            MapTopRuler.Clear();
+            for (int x = firstX; x <= lastX; x += step)
+            {
+                MapTopRuler.Add(new MapRulerTickViewModel { Pixel = 2 + (x * scale) - offsetX, Label = x.ToString() });
+            }
+
+            int firstRow = Math.Max(0, (int)Math.Floor(offsetY / scale / step) * step);
+            int lastRow = Math.Min(255, (int)Math.Ceiling((offsetY + viewportHeight) / scale));
+            MapLeftRuler.Clear();
+            for (int row = firstRow; row <= lastRow; row += step)
+            {
+                int gameY = 255 - row;
+                MapLeftRuler.Add(new MapRulerTickViewModel { Pixel = 2 + (row * scale) - offsetY, Label = gameY.ToString() });
+            }
+        }
+
+        private static IBrush BuildMapGridBrush(double scale, int step)
+        {
+            double cell = Math.Max(8.0, scale * step);
             var group = new DrawingGroup();
             group.Children.Add(new GeometryDrawing
             {

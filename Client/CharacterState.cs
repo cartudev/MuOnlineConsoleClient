@@ -238,6 +238,9 @@ namespace MuOnlineConsole.Client
 
         // --- Update Methods ---
 
+        /// <summary>Raised whenever the server reports a new position for our character.</summary>
+        public event Action<byte, byte>? PositionUpdated;
+
         /// <summary>
         /// Updates the character's position coordinates.
         /// </summary>
@@ -246,6 +249,7 @@ namespace MuOnlineConsole.Client
             PositionX = x;
             PositionY = y;
             _logger.LogDebug("Character position updated to X: {X}, Y: {Y}", x, y);
+            PositionUpdated?.Invoke(x, y);
         }
 
         /// <summary>

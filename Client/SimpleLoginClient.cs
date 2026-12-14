@@ -42,6 +42,8 @@ namespace MuOnlineConsole.Client
         private volatile bool _isWalking = false;
         private volatile bool _cancelMovement;
         private DateTime _lastStuckRelogAt = DateTime.MinValue;
+        private double _walkLatencyMs;
+        private const double LearnMaxLatencyMs = 1000;
 
         // Collision cells learned at runtime (map objects like planters are not in the .att file).
         // The cache is scoped per game server and map: two servers can share a map id but not the map.
@@ -84,6 +86,10 @@ namespace MuOnlineConsole.Client
             _viewModel = viewModel;
             _characterState = characterState;
             _scopeManager = scopeManager;
+
+            // Self-healing: if the server ever places us on a cell we marked blocked, it wasn't
+            // blocked (a laggy timeout or a moved object). Remove it instead of trusting the cache.
+            _characterState.PositionUpdated += OnCharacterPositionUpdated;
 
             var clientVersionBytes = Encoding.ASCII.GetBytes(settings.ClientVersion);
             var clientSerialBytes = Encoding.ASCII.GetBytes(settings.ClientSerial);
@@ -833,11 +839,23 @@ namespace MuOnlineConsole.Client
         /// the previous one is still being processed (that made the character rubber-band and made
         /// NPC interactions fail because the server position was out of sync).
         /// </summary>
+        /// <summary>
+        /// Timeout for one step, adapted to the measured round-trip. A fixed timeout makes lag look
+        /// like a wall and pollutes the learned collisions, so a slow link gets a longer window.
+        /// </summary>
+        private int StepTimeoutMs => Math.Clamp((int)(_walkLatencyMs * 3 + 700), 1800, 6000);
+
+        private void UpdateWalkLatency(double latencyMs)
+        {
+            if (latencyMs <= 0) return;
+            _walkLatencyMs = _walkLatencyMs <= 1 ? latencyMs : (_walkLatencyMs * 0.75) + (latencyMs * 0.25);
+        }
+
         private async Task<bool> WaitForWalkResultAsync(int startX, int startY, int expectedX, int expectedY, int chunk)
         {
-            // A single step either lands quickly or is rejected/blocked: waiting the old 4-5 s per
-            // attempt made collision learning crawl. 1.8 s is still generous for a remote server.
-            var deadline = DateTime.UtcNow.AddMilliseconds(chunk <= 1 ? 1800 : 4000 + (chunk * 1000));
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            int budget = chunk <= 1 ? StepTimeoutMs : 4000 + (chunk * 1000);
+            var deadline = DateTime.UtcNow.AddMilliseconds(budget);
             var lastChange = DateTime.UtcNow;
             int lastX = _characterState.PositionX;
             int lastY = _characterState.PositionY;
@@ -850,6 +868,7 @@ namespace MuOnlineConsole.Client
                 int y = _characterState.PositionY;
                 if (x == expectedX && y == expectedY)
                 {
+                    UpdateWalkLatency(stopwatch.Elapsed.TotalMilliseconds);
                     return true;
                 }
 
@@ -862,11 +881,31 @@ namespace MuOnlineConsole.Client
                 else if ((x != startX || y != startY) && (DateTime.UtcNow - lastChange).TotalMilliseconds >= 900)
                 {
                     // The server stopped somewhere before the expected tile (blocked step).
+                    UpdateWalkLatency(stopwatch.Elapsed.TotalMilliseconds);
                     return true;
                 }
             }
 
-            return _characterState.PositionX != startX || _characterState.PositionY != startY;
+            bool moved = _characterState.PositionX != startX || _characterState.PositionY != startY;
+            if (moved) UpdateWalkLatency(stopwatch.Elapsed.TotalMilliseconds);
+            return moved;
+        }
+
+        /// <summary>Removes a learned cell if the server later reports us standing on it.</summary>
+        private void OnCharacterPositionUpdated(byte x, byte y)
+        {
+            int mapId = _characterState.MapId;
+            bool learnedHere;
+            lock (_collisionLock)
+            {
+                learnedHere = GetOrLoadLearnedCollisions(mapId).Contains((x, y));
+            }
+
+            if (learnedHere)
+            {
+                ForgetCollision(mapId, x, y);
+                _logger.LogInformation("🧱 Unlearned ({X},{Y}): the server placed us there.", x, y);
+            }
         }
 
         /// <summary>
@@ -1049,6 +1088,13 @@ namespace MuOnlineConsole.Client
 
                     bool moved = await WaitForWalkResultAsync(startX, startY, expectedX, expectedY, chunk);
 
+                    if (!moved && _walkLatencyMs > 450)
+                    {
+                        // Slow link: a movement packet may still be in flight. Give it one more full
+                        // timeout window (without re-sending) before treating the step as blocked.
+                        moved = await WaitForWalkResultAsync(startX, startY, expectedX, expectedY, chunk);
+                    }
+
                     if (!moved)
                     {
                         // One silent rejection can be the server's speed check dropping the packet.
@@ -1072,10 +1118,19 @@ namespace MuOnlineConsole.Client
                         failures[destination] = failures.GetValueOrDefault(destination) + 1;
                         blockedMoves.Add((startX, startY, path[0]));
 
-                        // Confirmed twice: remember the cell right away (and paint it).
+                        // Confirmed twice: remember the cell. With a slow link we keep it only for this
+                        // walk (a delayed packet can look exactly like a wall) and never persist it.
                         if (blockedCells.Add(destination))
                         {
-                            LearnCollision(_characterState.MapId, destination.X, destination.Y);
+                            if (_walkLatencyMs <= LearnMaxLatencyMs)
+                            {
+                                LearnCollision(_characterState.MapId, destination.X, destination.Y);
+                            }
+                            else
+                            {
+                                _logger.LogInformation("⏳ Lag {Latency:F0} ms; collision ({X},{Y}) kept in memory only for this walk.",
+                                    _walkLatencyMs, destination.X, destination.Y);
+                            }
                         }
 
                         _logger.LogWarning("🧭 Step blocked at ({X},{Y}) dir {Dir}; re-routing (cell failures: {Count}).",
