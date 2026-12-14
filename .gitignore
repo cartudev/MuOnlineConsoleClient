@@ -395,5 +395,8 @@ FodyWeavers.xsd
 *.msp
 
 # JetBrains Rider
-*.sln.imlappsettings.local.json
+*.sln.iml
+
+# Local credentials and game data
+appsettings.local.json
 maps/*.att
