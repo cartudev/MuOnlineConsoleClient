@@ -88,12 +88,18 @@ namespace MuOnlineConsole.GUI.ViewModels
         public string ToolTip => $"{Name}\nSlot {Slot}\nClick: retirar al inventario";
     }
 
-    /// <summary>Store item shown in the NPC popup.</summary>
+    /// <summary>Store item shown in the NPC popup as an inventory-like cell.</summary>
     public sealed class NpcStoreItemViewModel
     {
         public byte Slot { get; init; }
         public string Name { get; init; } = string.Empty;
         public string Details { get; init; } = string.Empty;
+        public Bitmap? Icon { get; init; }
+        public double X => (Slot % 8) * MainWindowViewModel.InventoryCellSize;
+        public double Y => (Slot / 8) * MainWindowViewModel.InventoryCellSize;
+        public double Width => MainWindowViewModel.InventoryCellSize - 4;
+        public double Height => MainWindowViewModel.InventoryCellSize - 4;
+        public string ToolTip => $"{Name}\n{Details}\nClick: comprar";
     }
 
     /// <summary>Button of the NPC popup (talk options, vault actions, ...).</summary>
@@ -132,6 +138,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty] private ScopeItemViewModel? _selectedScopeItem;
         [ObservableProperty] private ObservableCollection<VaultItemViewModel> _vaultSlots = new();
         [ObservableProperty] private bool _isNpcDialogOpen;
+        [ObservableProperty] private bool _isVaultDialog;
         [ObservableProperty] private string _npcDialogTitle = string.Empty;
         [ObservableProperty] private string _npcDialogSubtitle = string.Empty;
         [ObservableProperty] private string _npcDialogHint = string.Empty;
@@ -791,6 +798,7 @@ namespace MuOnlineConsole.GUI.ViewModels
                 BuildVaultGrid();
                 BuildNpcSellList();
                 OnPropertyChanged(nameof(InventorySummary));
+                OnPropertyChanged(nameof(CharacterZenLine));
             });
         }
 
@@ -935,6 +943,10 @@ namespace MuOnlineConsole.GUI.ViewModels
         public double InventoryGridWidth => 8 * InventoryCellSize;
         public double InventoryGridHeight => (8 + _characterState.InventoryExpansionState) * InventoryCellSize;
 
+        /// <summary>Merchant grid: 8 columns by 8 rows.</summary>
+        public double StoreGridWidth => 8 * InventoryCellSize;
+        public double StoreGridHeight => 8 * InventoryCellSize;
+
         /// <summary>Warehouse grid: 8 columns by 15 rows (Season 6 storage).</summary>
         public double VaultGridWidth => 8 * InventoryCellSize;
         public double VaultGridHeight => 15 * InventoryCellSize;
@@ -1034,7 +1046,13 @@ namespace MuOnlineConsole.GUI.ViewModels
 
             HasVaultItems = VaultSlots.Count > 0;
             VaultSummary = $"Vault: {VaultSlots.Count} items · {_characterState.VaultZen:N0} zen";
+            OnPropertyChanged(nameof(VaultZenLine));
+            OnPropertyChanged(nameof(CharacterZenLine));
         }
+
+        /// <summary>Zen shown in the vault popup, mirroring the inventory summary.</summary>
+        public string CharacterZenLine => $"Tu zen: {_characterState.InventoryZen:N0}";
+        public string VaultZenLine => $"Baúl: {_characterState.VaultZen:N0} zen · {VaultSlots.Count} items";
 
         [RelayCommand]
         private Task WithdrawVaultItem(byte slot) => SendCommandAsync($"withdraw {slot}");
@@ -1043,6 +1061,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         private void CloseNpcDialog()
         {
             IsNpcDialogOpen = false;
+            IsVaultDialog = false;
             NpcDialogItems.Clear();
             NpcDialogOptions.Clear();
         }
@@ -1051,13 +1070,14 @@ namespace MuOnlineConsole.GUI.ViewModels
         /// Opens the NPC popup. A vault (or a chaos/quest dialog) has nothing to sell or buy, so the
         /// shop sections are hidden instead of showing a misleading "Vender (tu inventario)" list.
         /// </summary>
-        public void OpenNpcDialog(string title, string subtitle, string hint, bool showSell = true, bool showBuy = true)
+        public void OpenNpcDialog(string title, string subtitle, string hint, bool showSell = true, bool showBuy = true, bool isVault = false)
         {
             Dispatcher.UIThread.InvokeAsync(() =>
             {
                 NpcDialogTitle = title;
                 NpcDialogSubtitle = subtitle;
                 NpcDialogHint = hint;
+                IsVaultDialog = isVault;
                 NpcDialogItems.Clear();
                 NpcDialogOptions.Clear();
                 ShowNpcSellSection = showSell;
@@ -1069,14 +1089,20 @@ namespace MuOnlineConsole.GUI.ViewModels
         }
 
         /// <summary>Fills the popup with the merchant's store items.</summary>
-        public void SetNpcStoreItems(IEnumerable<(byte Slot, string Name, string Details)> items)
+        public void SetNpcStoreItems(IEnumerable<(byte Slot, string Name, string Details, byte[] Data)> items)
         {
             Dispatcher.UIThread.InvokeAsync(() =>
             {
                 NpcDialogItems.Clear();
-                foreach (var (slot, name, details) in items)
+                foreach (var (slot, name, details, data) in items)
                 {
-                    NpcDialogItems.Add(new NpcStoreItemViewModel { Slot = slot, Name = name, Details = details });
+                    NpcDialogItems.Add(new NpcStoreItemViewModel
+                    {
+                        Slot = slot,
+                        Name = name,
+                        Details = details,
+                        Icon = GetItemIcon(data).Image,
+                    });
                 }
             });
         }

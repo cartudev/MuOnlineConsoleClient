@@ -330,7 +330,7 @@ namespace MuOnlineConsole.GUI.Views
                 if (visual is Control control)
                 {
                     if (targetSlot == null && control.DataContext is InventorySlotViewModel slotVm) targetSlot = slotVm;
-                    if (control.Name is "InventoryCanvas" or "EquippedGrid" or "MapRootGrid" or "VaultCanvas")
+                    if (control.Name is "InventoryCanvas" or "EquippedGrid" or "MapRootGrid" or "VaultCanvas" or "VaultPopupCanvas")
                     {
                         container = control.Name;
                         break;
@@ -360,6 +360,7 @@ namespace MuOnlineConsole.GUI.Views
                     break;
 
                 case "VaultCanvas" when !fromEquipped:
+                case "VaultPopupCanvas" when !fromEquipped:
                     _ = vm.SendCommandAsync($"deposit {source.Slot}");
                     break;
 
@@ -570,6 +571,21 @@ namespace MuOnlineConsole.GUI.Views
             {
                 flyout.ShowAt(anchor);
             }
+        }
+
+        /// <summary>Merchant cell click: asks before buying the selected store item.</summary>
+        private void OnStoreItemPointerPressed(object? sender, PointerPressedEventArgs e)
+        {
+            if (DataContext is not MainWindowViewModel vm) return;
+            if (sender is not Control control || control.DataContext is not NpcStoreItemViewModel item) return;
+
+            e.Handled = true;
+            var flyout = new MenuFlyout();
+            var buy = new MenuItem { Header = $"Comprar {item.Name}" };
+            buy.Click += (_, _) => _ = vm.SendCommandAsync($"buy {item.Slot}");
+            flyout.Items.Add(buy);
+            flyout.Items.Add(new MenuItem { Header = item.Details, IsEnabled = false });
+            flyout.ShowAt(control);
         }
 
         /// <summary>Vault cell click: offers withdrawing the item back to the inventory.</summary>

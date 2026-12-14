@@ -76,7 +76,7 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
                     };
                     // Only merchant windows trade: a vault stores, a chaos machine crafts, etc.
                     bool isShop = window is 0 or 1;
-                    _client.ViewModel.OpenNpcDialog(npcName, kind, hint, showSell: isShop, showBuy: isShop);
+                    _client.ViewModel.OpenNpcDialog(npcName, kind, hint, showSell: isShop, showBuy: isShop, isVault: window == 2);
 
                     var options = new List<(string Label, string Command)>();
                     if (window is 0 or 1)
@@ -154,7 +154,7 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
                 {
                     var storeView = _characterState.StoreItems
                         .OrderBy(k => k.Key)
-                        .Select(kv => (kv.Key, _characterState.GetItemName(kv.Value), _characterState.GetShortDetails(kv.Value)))
+                        .Select(kv => (kv.Key, _characterState.GetItemName(kv.Value), _characterState.GetShortDetails(kv.Value), kv.Value))
                         .ToList();
                     _client.ViewModel.SetNpcStoreItems(storeView);
                 }

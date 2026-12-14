@@ -1549,6 +1549,63 @@
                 <StackPanel Spacing="10">
                     <TextBlock Text="{Binding NpcDialogHint}" TextWrapping="Wrap" FontSize="12" Foreground="#BBFFFFFF"/>
 
+                    <!-- Vault contents, shown inside the popup when talking to a vault keeper -->
+                    <StackPanel IsVisible="{Binding IsVaultDialog}" Spacing="6">
+                        <Border Background="#22000000" CornerRadius="6" Padding="8">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{Binding CharacterZenLine}" FontSize="12" Foreground="{StaticResource ThemeLightBrush}"/>
+                                <TextBlock Text="{Binding VaultZenLine}" FontSize="12" Foreground="{StaticResource ThemeAccentBrush}" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Border>
+                        <LayoutTransformControl HorizontalAlignment="Left" VerticalAlignment="Top">
+                            <LayoutTransformControl.LayoutTransform>
+                                <ScaleTransform ScaleX="0.55" ScaleY="0.55"/>
+                            </LayoutTransformControl.LayoutTransform>
+                            <Border Width="{Binding VaultGridWidth}" Height="{Binding VaultGridHeight}"
+                                    Background="#0AFFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="4">
+                                <Canvas x:Name="VaultPopupCanvas"
+                                        Width="{Binding VaultGridWidth}"
+                                        Height="{Binding VaultGridHeight}"
+                                        Background="{Binding InventoryGridBrush}">
+                                    <ItemsControl ItemsSource="{Binding VaultSlots}"
+                                                  Width="{Binding VaultGridWidth}"
+                                                  Height="{Binding VaultGridHeight}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate><Canvas/></ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.Styles>
+                                            <Style Selector="ItemsControl > ContentPresenter">
+                                                <Setter Property="Canvas.Left" Value="{Binding X}"/>
+                                                <Setter Property="Canvas.Top" Value="{Binding Y}"/>
+                                            </Style>
+                                        </ItemsControl.Styles>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="vm:VaultItemViewModel">
+                                                <Border Width="{Binding Width}" Height="{Binding Height}"
+                                                        Margin="2"
+                                                        PointerPressed="OnVaultItemPointerPressed"
+                                                        Background="#332B5270"
+                                                        BorderBrush="#664FA3FF"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        ToolTip.Tip="{Binding ToolTip}">
+                                                    <Grid>
+                                                        <Image Source="{Binding Icon}" Margin="3" Stretch="Uniform" IsHitTestVisible="False" Opacity="0.95"/>
+                                                        <Border VerticalAlignment="Bottom" Background="#B3000000" CornerRadius="0,0,4,4" IsHitTestVisible="False">
+                                                            <TextBlock Text="{Binding Name}" FontSize="8" TextAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource ThemeLightBrush}" Margin="2,1"/>
+                                                        </Border>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Canvas>
+                            </Border>
+                        </LayoutTransformControl>
+                        <TextBlock Text="Click en un item para retirarlo. Para guardar, click derecho en el inventario → 'Guardar en el vault'."
+                                   TextWrapping="Wrap" FontSize="11" Foreground="#99FFFFFF"/>
+                    </StackPanel>
+
                     <ItemsControl ItemsSource="{Binding NpcDialogOptions}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="vm:NpcOptionViewModel">
@@ -1585,28 +1642,55 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
-                    <TextBlock Text="Comprar (vendedor)" FontWeight="Bold" FontSize="12"
-                               IsVisible="{Binding ShowNpcBuySection}"
-                               Foreground="{StaticResource ThemeAccentBrush}" Margin="0,6,0,0"/>
-                    <ItemsControl ItemsSource="{Binding NpcDialogItems}" IsVisible="{Binding ShowNpcBuySection}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="vm:NpcStoreItemViewModel">
-                                <Border Background="#18FFFFFF" CornerRadius="6" Padding="8" Margin="0,2">
-                                    <Grid ColumnDefinitions="40,*,Auto">
-                                        <TextBlock Grid.Column="0" Text="{Binding Slot}" Foreground="{StaticResource ThemeAccentBrush}"
-                                                   FontWeight="Bold" VerticalAlignment="Center"/>
-                                        <StackPanel Grid.Column="1" Spacing="0">
-                                            <TextBlock Text="{Binding Name}" Foreground="{StaticResource ThemeLightBrush}" FontSize="12"/>
-                                            <TextBlock Text="{Binding Details}" Foreground="#99FFFFFF" FontSize="10"/>
-                                        </StackPanel>
-                                        <Button Grid.Column="2" Content="Comprar" Padding="8,3"
-                                                Click="OnBuyStoreItemClick"
-                                                Theme="{StaticResource GameActionButton}"/>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                    <StackPanel IsVisible="{Binding ShowNpcBuySection}" Spacing="4" Margin="0,6,0,0">
+                        <TextBlock Text="Comprar (vendedor)" FontWeight="Bold" FontSize="12"
+                                   Foreground="{StaticResource ThemeAccentBrush}"/>
+                        <TextBlock Text="{Binding CharacterZenLine}" FontSize="12" Foreground="{StaticResource ThemeLightBrush}"/>
+                        <LayoutTransformControl HorizontalAlignment="Left" VerticalAlignment="Top">
+                            <LayoutTransformControl.LayoutTransform>
+                                <ScaleTransform ScaleX="0.55" ScaleY="0.55"/>
+                            </LayoutTransformControl.LayoutTransform>
+                            <Border Width="{Binding StoreGridWidth}" Height="{Binding StoreGridHeight}"
+                                    Background="#0AFFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="4">
+                                <Canvas Width="{Binding StoreGridWidth}" Height="{Binding StoreGridHeight}"
+                                        Background="{Binding InventoryGridBrush}">
+                                    <ItemsControl ItemsSource="{Binding NpcDialogItems}"
+                                                  Width="{Binding StoreGridWidth}"
+                                                  Height="{Binding StoreGridHeight}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate><Canvas/></ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.Styles>
+                                            <Style Selector="ItemsControl > ContentPresenter">
+                                                <Setter Property="Canvas.Left" Value="{Binding X}"/>
+                                                <Setter Property="Canvas.Top" Value="{Binding Y}"/>
+                                            </Style>
+                                        </ItemsControl.Styles>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="vm:NpcStoreItemViewModel">
+                                                <Border Width="{Binding Width}" Height="{Binding Height}"
+                                                        Margin="2"
+                                                        PointerPressed="OnStoreItemPointerPressed"
+                                                        Background="#332B5270"
+                                                        BorderBrush="#66FFD24A"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        ToolTip.Tip="{Binding ToolTip}">
+                                                    <Grid>
+                                                        <Image Source="{Binding Icon}" Margin="3" Stretch="Uniform" IsHitTestVisible="False" Opacity="0.95"/>
+                                                        <Border VerticalAlignment="Bottom" Background="#B3000000" CornerRadius="0,0,4,4" IsHitTestVisible="False">
+                                                            <TextBlock Text="{Binding Name}" FontSize="8" TextAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource ThemeLightBrush}" Margin="2,1"/>
+                                                        </Border>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Canvas>
+                            </Border>
+                        </LayoutTransformControl>
+                        <TextBlock Text="Click en un item para comprarlo." FontSize="11" Foreground="#99FFFFFF"/>
+                    </StackPanel>
                 </StackPanel>
             </ScrollViewer>
         </DockPanel>
