@@ -31,12 +31,18 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
             {
                 if (packet.Length < 5) return Task.CompletedTask;
                 ushort requesterId = (ushort)((packet.Span[3] << 8) | packet.Span[4]);
-                _logger.LogInformation("👥 Party invite from player id {Id}.", requesterId);
-                _client.ViewModel.AddLogMessage($"👥 Party invite from id {requesterId}.", LogLevel.Information);
-                if (_client.PartyAutoAccept)
+                string? requesterName = _client.GetPlayerNameById(requesterId);
+                _logger.LogInformation("👥 Party invite from player id {Id} ({Name}).", requesterId, requesterName ?? "unknown");
+                _client.ViewModel.AddLogMessage($"👥 Party invite from id {requesterId} ({requesterName ?? "unknown"}).", LogLevel.Information);
+                if (_client.ShouldAutoAcceptParty(requesterId))
                 {
                     _ = _characterService.SendPartyInviteResponseAsync(true, requesterId);
-                    _client.ViewModel.AddLogMessage("👥 Party invite auto-accepted.", LogLevel.Information);
+                    _logger.LogInformation("👥 Party invite from {Name} auto-accepted.", requesterName ?? requesterId.ToString());
+                    _client.ViewModel.AddLogMessage($"👥 Party invite from {requesterName ?? requesterId.ToString()} auto-accepted.", LogLevel.Information);
+                }
+                else
+                {
+                    _logger.LogInformation("👥 Party invite from {Name} ignored by auto-accept rules.", requesterName ?? requesterId.ToString());
                 }
             }
             catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing PartyRequest."); }

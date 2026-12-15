@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using MUnique.OpenMU.Network.Packets;
 using MUnique.OpenMU.Network.Packets.ClientToServer; // Potrzebne dla PacketBuilder
@@ -59,6 +60,24 @@ namespace MuOnlineConsole.Client
         private volatile bool _disposing;
         private DateTime _lastPacketAt = DateTime.UtcNow;
         private readonly Dictionary<byte, byte> _serverDirectionMap;
+        private readonly HashSet<string> _pickupFilter = new(StringComparer.OrdinalIgnoreCase);
+        private readonly List<string> _partyAutoAcceptFrom = new();
+        private readonly Dictionary<string, string> _autoWhisper = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, DateTime> _lastAutoWhisperAt = new(StringComparer.OrdinalIgnoreCase);
+        private readonly object _autoWhisperLock = new();
+        private readonly Dictionary<ushort, DateTime> _pickupBlockedUntil = new();
+
+        private static readonly Dictionary<string, string[]> PickupAliases = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["bless"] = new[] { "jewel of bless", "joya de bendición", "joya de bendicion", "joyas de bendición", "joyas de bendicion", "packed jewel of bless" },
+            ["blessing"] = new[] { "jewel of bless", "joya de bendición", "joya de bendicion", "joyas de bendición", "joyas de bendicion", "packed jewel of bless" },
+            ["soul"] = new[] { "jewel of soul", "joya de alma", "joyas de alma", "packed jewel of soul", "manojo de joyas de alma" },
+            ["life"] = new[] { "jewel of life", "joya de vida", "joyas de vida", "packed jewel of life", "fardo de joyas de la vida", "joya de la vida" },
+            ["chaos"] = new[] { "jewel of chaos", "joya de caos", "joyas de caos", "packed jewel of chaos", "fardo de joyas del caos" },
+            ["creation"] = new[] { "jewel of creation", "joya de la creación", "joya de la creacion", "joyas de la creación", "joyas de la creacion", "packed jewel of creation", "fardo de joyas de la creación" },
+            ["guardian"] = new[] { "jewel of guardian", "joya de guardián", "joya de guardian", "packed jewel of guardian", "fardo de joyas guardián" },
+            ["harmony"] = new[] { "jewel of harmony", "joya de la armonía", "joya de armonia", "packed jewel of harmony", "fardo de joyas de la armonía" },
+        };
 
         public MainWindowViewModel ViewModel => _viewModel;
         public bool IsInGame => _characterState.IsInGame;
@@ -106,6 +125,25 @@ namespace MuOnlineConsole.Client
             _packetRouter = new PacketRouter(loggerFactory, _characterService, _loginService, targetVersion, this, _characterState, _scopeManager, _settings);
 
             _serverDirectionMap = settings.DirectionMap;
+
+            if (settings.PickupFilter != null)
+            {
+                foreach (var term in settings.PickupFilter.Where(t => !string.IsNullOrWhiteSpace(t)))
+                    _pickupFilter.Add(term.Trim());
+            }
+            if (settings.PartyAutoAcceptFrom != null)
+            {
+                foreach (var name in settings.PartyAutoAcceptFrom.Where(n => !string.IsNullOrWhiteSpace(n)))
+                    _partyAutoAcceptFrom.Add(name.Trim());
+            }
+            if (settings.AutoWhisper != null)
+            {
+                foreach (var kv in settings.AutoWhisper)
+                {
+                    if (!string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
+                        _autoWhisper[kv.Key.Trim()] = kv.Value;
+                }
+            }
 
             _viewModel.UpdateConnectionState(_currentState);
         }
@@ -420,6 +458,15 @@ namespace MuOnlineConsole.Client
                 case "walkto": await HandleWalkToCommandAsync(args); break;
                 case "walk": await HandleWalkCommandAsync(args); break;
                 case "pickup": await HandlePickupCommandAsync(args); break;
+                case "pickupfilter": HandlePickupFilterCommand(args); break;
+                case "warp": await HandleWarpCommandAsync(args); break;
+                case "teleport":
+                case "tp": await HandleTeleportCommandAsync(args); break;
+                case "nova": await HandleNovaCommandAsync(args); break;
+                case "guildleave": await HandleGuildLeaveCommandAsync(args); break;
+                case "guildkick": await HandleGuildKickCommandAsync(args); break;
+                case "selfskill": await HandleSkillCommandAsync(args.Length == 1 ? new[] { args[0], "self" } : args); break;
+                case "report": WriteStateReport(); break;
                 case "monsters": ListNearbyMonsters(); break;
                 case "state": LogCurrentState(); break;
                 case "farm": StartFarm(); break;
@@ -497,6 +544,7 @@ namespace MuOnlineConsole.Client
                 case "equipment": HandleEquipmentCommand(); break;
                 case "item": HandleItemInfoCommand(args); break;
                 case "party": HandlePartyCommand(); break;
+                case "partyaccept": await HandlePartyAcceptCommandAsync(args); break;
                 case "partyinvite":
                     if (args.Length == 1 && ushort.TryParse(args[0], out ushort inviteId))
                     {
@@ -1007,7 +1055,7 @@ namespace MuOnlineConsole.Client
             int consecutiveFailures = 0;
             var started = DateTime.UtcNow;
             const int maxChunk = 1;
-            const int stepPacingMs = 560; // the server rejects steps which are sent faster than the walk speed
+            const int stepPacingMs = 380; // single-step pacing survives the server walk speed check
 
             try
             {
@@ -1021,8 +1069,9 @@ namespace MuOnlineConsole.Client
                         break;
                     }
 
-                    if ((DateTime.UtcNow - started).TotalSeconds > 120)
+                    if ((DateTime.UtcNow - started).TotalSeconds > 300)
                     {
+                        _logger.LogWarning("🧭 Walk timeout at ({X},{Y}) towards ({TargetX},{TargetY}).", _characterState.PositionX, _characterState.PositionY, targetX, targetY);
                         _viewModel.AddLogMessage("🧭 Walk timeout; stopping.", LogLevel.Warning);
                         break;
                     }
@@ -1269,6 +1318,243 @@ namespace MuOnlineConsole.Client
             else { _viewModel.AddLogMessage("Usage: walk <dir1> [dir2] ... (0:W, 1:SW, 2:S, 3:SE, 4:E, 5:NE, 6:N, 7:NW)", LogLevel.Warning); }
         }
 
+        private void SetPickupFilter(IEnumerable<string> terms)
+        {
+            _pickupFilter.Clear();
+            foreach (var term in terms.Select(t => t.Trim()).Where(t => t.Length > 0))
+                _pickupFilter.Add(term);
+        }
+
+        private string DescribePickupFilter()
+        {
+            if (_pickupFilter.Count == 0) return "all";
+            return string.Join(",", _pickupFilter.OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
+        }
+
+        private bool IsPickupAllowed(ItemScopeObject item)
+        {
+            if (_pickupFilter.Count == 0) return true;
+            var desc = item.ItemDescription ?? string.Empty;
+            foreach (var term in _pickupFilter)
+            {
+                if (term == "__none__") continue;
+                if (PickupAliases.TryGetValue(term, out var patterns))
+                {
+                    if (patterns.Any(p => desc.Contains(p, StringComparison.OrdinalIgnoreCase))) return true;
+                }
+                else if (desc.Contains(term, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static readonly Dictionary<string, ushort> WarpAliases = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["arena"] = 1, ["lorencia"] = 2, ["noria"] = 3, ["devias"] = 4, ["devias2"] = 5, ["devias3"] = 6, ["devias4"] = 7,
+            ["dungeon"] = 8, ["dungeon2"] = 9, ["dungeon3"] = 10, ["atlans"] = 11, ["atlans2"] = 12, ["atlans3"] = 13,
+            ["lt1"] = 14, ["lt2"] = 15, ["lt3"] = 16, ["lt4"] = 17, ["lt5"] = 18, ["lt6"] = 19, ["lt7"] = 20,
+            ["tarkan"] = 21, ["tarkan2"] = 22, ["icarus"] = 23, ["aida1"] = 25, ["aida2"] = 27,
+            ["elveland"] = 31, ["elveland2"] = 32, ["elveland3"] = 43, ["karutan1"] = 46, ["karutan2"] = 47,
+        };
+
+        private async Task HandleWarpCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot warp - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 1)
+            {
+                _logger.LogInformation("Usage: warp <index|name>  (names: {Names})", string.Join(",", WarpAliases.Keys));
+                return;
+            }
+            ushort index;
+            if (!ushort.TryParse(args[0], out index))
+            {
+                if (!WarpAliases.TryGetValue(args[0], out index))
+                {
+                    _logger.LogWarning("Unknown warp alias '{Alias}'.", args[0]);
+                    return;
+                }
+            }
+            await _characterService.SendWarpCommandAsync(index);
+        }
+
+        private void HandlePickupFilterCommand(string[] args)
+        {
+            if (args.Length == 0)
+            {
+                _logger.LogInformation("PICKUPFILTER {Filter}", DescribePickupFilter());
+                return;
+            }
+            if (args[0].Equals("all", StringComparison.OrdinalIgnoreCase))
+            {
+                SetPickupFilter(Array.Empty<string>());
+            }
+            else if (args[0].Equals("none", StringComparison.OrdinalIgnoreCase))
+            {
+                SetPickupFilter(new[] { "__none__" });
+            }
+            else
+            {
+                var terms = string.Join(' ', args).Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                SetPickupFilter(terms);
+            }
+            _logger.LogInformation("PICKUPFILTER set to {Filter}", DescribePickupFilter());
+        }
+
+        /// <summary>Last quest monster kill info received from the server (quest index -> monster number -> kill count).</summary>
+        private readonly Dictionary<byte, Dictionary<uint, uint>> _questKills = new();
+
+        public void UpdateQuestKillInfo(byte result, byte questIndex, IEnumerable<(uint Monster, uint Count)> kills)
+        {
+            var dict = new Dictionary<uint, uint>();
+            foreach (var (monster, count) in kills) dict[monster] = count;
+            _questKills[questIndex] = dict;
+            _logger.LogInformation("EVENT quest_kills result={Result} quest={Quest} entries={Entries}", result, questIndex, dict.Count);
+        }
+
+        /// <summary>Handles a server-side map change / teleport packet.</summary>
+        public void HandleMapChanged(ushort mapId, byte x, byte y, bool isMapChange)
+        {
+            _characterState.UpdateMap(mapId);
+            _characterState.UpdatePosition(x, y);
+            if (isMapChange)
+            {
+                _scopeManager.ClearScope(false);
+                _viewModel.ClearMapObjects(false);
+                _viewModel.InvalidateTerrainOverlay(mapId);
+                SeedKnownNpcPositions();
+                _ = _characterService.SendClientReadyAfterMapChangeAsync();
+            }
+            _viewModel.UpdateCharacterStateDisplay();
+            _viewModel.UpdateStatsDisplay();
+            _logger.LogInformation("🗺️ Entered map: {MapName} ({MapId}) at ({X},{Y}).",
+                MapDatabase.GetMapName(_characterState.MapId), _characterState.MapId, _characterState.PositionX, _characterState.PositionY);
+        }
+
+        /// <summary>
+        /// Clears stale scope/map objects when (re-)entering the world, so a target left over from a
+        /// previous connection can't trap the farm loop on a ghost monster that no longer exists.
+        /// </summary>
+        public void PrepareForWorldEntry()
+        {
+            _scopeManager.ClearScope(true);
+            _viewModel.ClearMapObjects(true);
+            _viewModel.InvalidateTerrainOverlay(_characterState.MapId);
+        }
+
+        /// <summary>Returns the name of a player seen in scope, if known.</summary>
+        public string? GetPlayerNameById(ushort id)
+        {
+            return _scopeManager.GetKnownPlayerName(id);
+        }
+
+        /// <summary>Skills which are sent as AreaSkill (C3 1E) instead of TargetedSkill (C3 19).</summary>
+        private static readonly HashSet<ushort> AreaSkillIds = new() { 5, 8, 9, 10, 12, 13, 14, 38, 39 };
+        private byte _lastSkillAnimationCounter;
+
+        /// <summary>Decides whether an incoming party invite should be auto-accepted.</summary>
+        public bool ShouldAutoAcceptParty(ushort requesterId)
+        {
+            if (!PartyAutoAccept) return false;
+            var name = GetPlayerNameById(requesterId);
+            if (!string.IsNullOrEmpty(name) && _characterState.IsPartyMember(name)) return true;
+            if (_partyAutoAcceptFrom.Count == 0) return true;
+            if (string.IsNullOrEmpty(name)) return false;
+            return _partyAutoAcceptFrom.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>Called when a player enters visible scope; sends configured auto-whispers.</summary>
+        public void NotifyPlayerSeen(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return;
+            if (string.Equals(name, _characterState.Name, StringComparison.OrdinalIgnoreCase)) return;
+            if (!_autoWhisper.TryGetValue(name, out var message)) return;
+            lock (_autoWhisperLock)
+            {
+                if (_lastAutoWhisperAt.TryGetValue(name, out var last) &&
+                    DateTime.UtcNow - last < TimeSpan.FromMinutes(10)) return;
+                _lastAutoWhisperAt[name] = DateTime.UtcNow;
+            }
+            _logger.LogInformation("EVENT player_seen name={Name} auto_whisper=1", name);
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _characterService.SendWhisperAsync(name, message);
+                    _logger.LogInformation("EVENT auto_whisper_sent to={Name}", name);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "💥 Auto-whisper to {Name} failed.", name);
+                }
+            });
+        }
+
+        private void WriteStateReport()
+        {
+            try
+            {
+                var inventory = _characterState.GetInventoryItems()
+                    .Where(kv => kv.Value != null)
+                    .Select(kv => new { slot = kv.Key, name = _characterState.GetItemName(kv.Value) })
+                    .OrderBy(x => x.slot)
+                    .ToList();
+                var inventoryCounts = inventory
+                    .GroupBy(x => x.name)
+                    .ToDictionary(g => g.Key, g => g.Count());
+                var nearbyPlayers = _scopeManager.GetScopeItems(ScopeObjectType.Player)
+                    .OfType<PlayerScopeObject>()
+                    .Select(p => new { name = p.Name, x = p.PositionX, y = p.PositionY, id = p.Id })
+                    .ToList();
+                var party = _characterState.PartyMembers
+                    .Select(m => new { name = m.Name, x = m.X, y = m.Y, map = m.MapId })
+                    .ToList();
+                var report = new
+                {
+                    timestamp = DateTime.UtcNow.ToString("O"),
+                    name = _characterState.Name,
+                    @class = CharacterClassDatabase.GetClassName(_characterState.Class),
+                    level = _characterState.Level,
+                    masterLevel = _characterState.MasterLevel,
+                    map = _characterState.MapId,
+                    mapName = MapDatabase.GetMapName(_characterState.MapId),
+                    x = _characterState.PositionX,
+                    y = _characterState.PositionY,
+                    hp = _characterState.CurrentHealth,
+                    maxHp = _characterState.MaximumHealth,
+                    mp = _characterState.CurrentMana,
+                    maxMp = _characterState.MaximumMana,
+                    zen = _characterState.InventoryZen,
+                    exp = _characterState.Experience,
+                    expNext = _characterState.ExperienceForNextLevel,
+                    expIntoLevel = _characterState.ExperienceIntoLevel,
+                    expForLevel = _characterState.ExperienceNeededForCurrentLevel,
+                    expPercent = _characterState.ExperiencePercentage,
+                    selectedSkill = SelectedSkillId,
+                    pickupFilter = DescribePickupFilter(),
+                    nearbyPlayers,
+                    party,
+                    questKills = _questKills.ToDictionary(
+                        q => q.Key.ToString(),
+                        q => q.Value.ToDictionary(kv => kv.Key.ToString(), kv => kv.Value)),
+                    inventoryExpansion = _characterState.InventoryExpansionState,
+                    inventoryCounts,
+                    inventory,
+                };
+                var json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
+                File.WriteAllText("/tmp/mucc_state.json", json);
+                _logger.LogInformation("REPORT written name={Name} level={Level} map={Map} pos=({X},{Y}) hp={Hp}/{MaxHp} mp={Mp}/{MaxMp} zen={Zen} invSlots={Inv} party={Party} nearby={Nearby}",
+                    _characterState.Name, _characterState.Level, _characterState.MapId, _characterState.PositionX, _characterState.PositionY,
+                    _characterState.CurrentHealth, _characterState.MaximumHealth, _characterState.CurrentMana, _characterState.MaximumMana,
+                    _characterState.InventoryZen, inventory.Count, party.Count, nearbyPlayers.Count);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error writing state report.");
+            }
+        }
+
         private async Task HandlePickupCommandAsync(string[] args)
         {
             if (!IsInGame) { _viewModel.AddLogMessage("Cannot pickup - not in game.", LogLevel.Warning); return; }
@@ -1278,7 +1564,7 @@ namespace MuOnlineConsole.Client
                 string inputIdString = args[0];
                 if (inputIdString.Equals("near", StringComparison.OrdinalIgnoreCase))
                 {
-                    targetItemIdRaw = _scopeManager.FindNearestPickupItemRawId();
+                    targetItemIdRaw = _scopeManager.FindNearestPickupItemRawId(obj => obj is ItemScopeObject it && IsPickupAllowed(it));
                     if (!targetItemIdRaw.HasValue)
                     {
                         _viewModel.AddLogMessage("No nearby items found to pick up.", LogLevel.Information);
@@ -1452,10 +1738,8 @@ namespace MuOnlineConsole.Client
             if (DistanceTo(x, y) <= maxDistance) return true;
 
             var (standX, standY) = FindStandCell(x, y);
-            if (standX != x || standY != y)
-            {
-                await WalkPathAsync(standX, standY);
-            }
+            // When there is no terrain map FindStandCell returns the target itself; still walk to it.
+            await WalkPathAsync(standX, standY);
 
             return DistanceTo(x, y) <= maxDistance + 1.0;
         }
@@ -1830,7 +2114,7 @@ namespace MuOnlineConsole.Client
             var types = new Dictionary<string, byte>(StringComparer.OrdinalIgnoreCase)
             {
                 ["bless"] = 0, ["soul"] = 1, ["life"] = 2, ["creation"] = 3,
-                ["guardian"] = 4, ["harmony"] = 5, ["chaos"] = 6,
+                ["guardian"] = 4, ["gemstone"] = 5, ["harmony"] = 6, ["chaos"] = 7,
             };
 
             if (args.Length == 2 && types.TryGetValue(args[0], out byte itemType) && byte.TryParse(args[1], out byte stack) && stack is 10 or 20 or 30)
@@ -1883,7 +2167,7 @@ namespace MuOnlineConsole.Client
                 return;
             }
 
-            double range = mode == "basic" ? 1.8 : (SelectedSkillId > 0 ? 5.0 : 1.8);
+            double range = mode == "basic" ? 1.8 : (SelectedSkillId > 0 ? 2.5 : 1.8);
             _viewModel.AddLogMessage($"🎯 Enganching {name} (id {target.Id:X4})...", LogLevel.Information);
             await WalkNearAsync(target.PositionX, target.PositionY, range);
 
@@ -1909,7 +2193,16 @@ namespace MuOnlineConsole.Client
             byte direction = GetDirectionToward(target.PositionX, target.PositionY);
             if (SelectedSkillId > 0)
             {
-                await _characterService.SendTargetedSkillAsync(SelectedSkillId, target.Id);
+                if (AreaSkillIds.Contains(SelectedSkillId))
+                {
+                    byte rotation = (byte)(((direction * 45.0) / 360.0 * 255.0) % 256);
+                    _lastSkillAnimationCounter++;
+                    await _characterService.SendAreaSkillAsync(SelectedSkillId, target.PositionX, target.PositionY, rotation, target.Id, _lastSkillAnimationCounter);
+                }
+                else
+                {
+                    await _characterService.SendTargetedSkillAsync(SelectedSkillId, target.Id);
+                }
             }
             else
             {
@@ -2133,6 +2426,7 @@ namespace MuOnlineConsole.Client
             // 1) Item (or zen) under the click: walk next to it and pick it up.
             var item = _scopeManager.GetScopeItems(ScopeObjectType.Item)
                 .OfType<ItemScopeObject>()
+                .Where(IsPickupAllowed)
                 .Where(i => Math.Abs(i.PositionX - tileX) <= 1 && Math.Abs(i.PositionY - tileY) <= 1)
                 .OrderBy(i => DistanceTo(i.PositionX, i.PositionY))
                 .FirstOrDefault();
@@ -2170,7 +2464,7 @@ namespace MuOnlineConsole.Client
             if (monster != null)
             {
                 _viewModel.AddLogMessage($"🎯 {NpcDatabase.GetNpcName(monster.TypeNumber)} en ({monster.PositionX},{monster.PositionY}) — atacando.", LogLevel.Information);
-                await WalkNearAsync(monster.PositionX, monster.PositionY, SelectedSkillId > 0 ? 5.0 : 1.8);
+                await WalkNearAsync(monster.PositionX, monster.PositionY, SelectedSkillId > 0 ? 2.5 : 1.8);
                 if (IsInGame) await AttackTargetAsync(monster);
                 return;
             }
@@ -2196,9 +2490,12 @@ namespace MuOnlineConsole.Client
 
         private async Task<bool> TryPickupNearbyAsync(double maxDistance)
         {
+            var now = DateTime.UtcNow;
             var candidate = _scopeManager.GetScopeItems(ScopeObjectType.Item)
                 .OfType<ItemScopeObject>()
+                .Where(IsPickupAllowed)
                 .Where(i => i.PositionX != 0 || i.PositionY != 0)
+                .Where(i => !_pickupBlockedUntil.TryGetValue(i.RawId, out var blockedUntil) || blockedUntil <= now)
                 .Select(i => new
                 {
                     Item = i,
@@ -2210,10 +2507,25 @@ namespace MuOnlineConsole.Client
 
             if (candidate == null) return false;
 
+            PickupHandled = false;
+            LastPickupSucceeded = false;
             await SendPickupRequestAsync(candidate.Item.RawId);
-            _logger.LogInformation("👜 Helper pickup {Item} at ({X},{Y}) d={D:0.0}",
+            for (int i = 0; i < 8 && !PickupHandled; i++)
+            {
+                await Task.Delay(60);
+            }
+            if (PickupHandled && LastPickupSucceeded)
+            {
+                _pickupBlockedUntil.Remove(candidate.Item.RawId);
+                _logger.LogInformation("👜 Helper pickup {Item} at ({X},{Y}) d={D:0.0}",
+                    candidate.Item.ItemDescription, candidate.Item.PositionX, candidate.Item.PositionY, candidate.Distance);
+                return true;
+            }
+            // Failed (too far, owned by someone else, inventory full, ...): don't spin on the same item.
+            _pickupBlockedUntil[candidate.Item.RawId] = DateTime.UtcNow.AddSeconds(10);
+            _logger.LogDebug("👜 Helper pickup skipped {Item} at ({X},{Y}) d={D:0.0} (failed)",
                 candidate.Item.ItemDescription, candidate.Item.PositionX, candidate.Item.PositionY, candidate.Distance);
-            return true;
+            return false;
         }
 
         private void HandleInventoryCommand()
@@ -2491,6 +2803,93 @@ namespace MuOnlineConsole.Client
         private double _chaseRange = 14.0;
 
         private DateTime _lastPotionAt = DateTime.MinValue;
+        private DateTime _lastSoulBarrierBuffAt = DateTime.MinValue;
+        private DateTime _lastExpansionBuffAt = DateTime.MinValue;
+        private int _autoBuffBusy;
+
+        /// <summary>
+        /// Schedules wizard buffs without blocking the farm/attack loop. Requirements are checked
+        /// client-side (level, energy, mana, AG) so after a reset the buffs are simply skipped until
+        /// the character can cast them again and never hold up Evil Spirit attacks.
+        /// </summary>
+        private void ScheduleAutoBuffs()
+        {
+            if (!IsInGame) return;
+            if (Interlocked.CompareExchange(ref _autoBuffBusy, 1, 0) != 0) return;
+
+            try
+            {
+                ushort selfId = _characterState.Id;
+                if (selfId == 0 || selfId == 0xFFFF || _characterState.CurrentHealth == 0)
+                {
+                    Interlocked.Exchange(ref _autoBuffBusy, 0);
+                    return;
+                }
+
+                var knownSkills = _characterState.GetSkills().Select(s => s.SkillId).ToHashSet();
+                var now = DateTime.UtcNow;
+
+                // Soul Barrier (16): requires Energy 408, 70 MP, 22 AG; duration = 60s + Energy/40s.
+                bool soulBarrierDue = false;
+                if (knownSkills.Contains(16)
+                    && _characterState.Energy >= 408
+                    && _characterState.CurrentMana >= 110
+                    && _characterState.CurrentAbility >= 50)
+                {
+                    double soulBarrierDuration = Math.Max(60.0, 60.0 + (_characterState.Energy / 40.0));
+                    var soulBarrierInterval = TimeSpan.FromSeconds(Math.Max(120.0, soulBarrierDuration * 0.8));
+                    soulBarrierDue = now - _lastSoulBarrierBuffAt >= soulBarrierInterval;
+                }
+
+                // Expansion of Wizardry (233): requires level 220, Energy 118, 200 MP, 50 AG; 30 min duration.
+                bool expansionDue = knownSkills.Contains(233)
+                    && _characterState.Level >= 220
+                    && _characterState.Energy >= 118
+                    && _characterState.CurrentMana >= 230
+                    && _characterState.CurrentAbility >= 70
+                    && now - _lastExpansionBuffAt >= TimeSpan.FromMinutes(25);
+
+                if (!soulBarrierDue && !expansionDue)
+                {
+                    Interlocked.Exchange(ref _autoBuffBusy, 0);
+                    return;
+                }
+
+                if (soulBarrierDue) _lastSoulBarrierBuffAt = now;
+                if (expansionDue) _lastExpansionBuffAt = now;
+
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        if (soulBarrierDue)
+                        {
+                            await _characterService.SendTargetedSkillAsync(16, selfId);
+                            _viewModel.AddLogMessage("✨ Buff renovado: Barrera del Alma (16).", LogLevel.Information);
+                            await Task.Delay(200);
+                        }
+                        if (expansionDue && IsInGame)
+                        {
+                            await _characterService.SendTargetedSkillAsync(233, selfId);
+                            _viewModel.AddLogMessage("✨ Buff renovado: Expansión de la Magia (233).", LogLevel.Information);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Auto-buff failed.");
+                    }
+                    finally
+                    {
+                        Interlocked.Exchange(ref _autoBuffBusy, 0);
+                    }
+                });
+            }
+            catch
+            {
+                Interlocked.Exchange(ref _autoBuffBusy, 0);
+                throw;
+            }
+        }
 
         /// <summary>Drinks an HP/MP potion from the inventory when the corresponding pool is low.</summary>
         private async Task TryAutoPotionAsync()
@@ -2545,12 +2944,148 @@ namespace MuOnlineConsole.Client
         private async Task HandleSkillCommandAsync(string[] args)
         {
             if (!IsInGame) { _viewModel.AddLogMessage("Cannot cast - not in game.", LogLevel.Warning); return; }
-            if (args.Length == 2 && ushort.TryParse(args[0], out ushort skillId) && ushort.TryParse(args[1], out ushort targetId))
+            if (args.Length >= 1 && ushort.TryParse(args[0], out ushort skillId))
             {
+                ushort targetId;
+                if (args.Length == 1 || args[1].Equals("self", StringComparison.OrdinalIgnoreCase))
+                {
+                    targetId = _characterState.Id;
+                    if (targetId == 0 || targetId == 0xFFFF)
+                    {
+                        _viewModel.AddLogMessage("❌ No tengo mi propio ID todavía; esperá a estar en el mundo.", LogLevel.Warning);
+                        return;
+                    }
+                }
+                else if (!ushort.TryParse(args[1], out targetId))
+                {
+                    _viewModel.AddLogMessage("Usage: skill <skillId> [targetId|self]", LogLevel.Warning);
+                    return;
+                }
+
                 _viewModel.AddLogMessage($"✨ Casting skill {skillId} at target {targetId:X4}...", LogLevel.Information);
                 await _characterService.SendTargetedSkillAsync(skillId, targetId);
             }
-            else { _viewModel.AddLogMessage("Usage: skill <skillId> <targetId>", LogLevel.Warning); }
+            else { _viewModel.AddLogMessage("Usage: skill <skillId> [targetId|self]", LogLevel.Warning); }
+        }
+
+        private async Task HandleTeleportCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot teleport - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 2 || !byte.TryParse(args[0], out byte x) || !byte.TryParse(args[1], out byte y))
+            {
+                _viewModel.AddLogMessage("Usage: teleport <x> <y> (skill 6, alcance 6, celda caminable)", LogLevel.Warning);
+                return;
+            }
+
+            _viewModel.AddLogMessage($"🌀 Teleport (skill 6) a ({x},{y})...", LogLevel.Information);
+            await _characterService.SendEnterGateRequestAsync(0, x, y);
+        }
+
+        private async Task HandleGuildLeaveCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot leave guild - not in game.", LogLevel.Warning); return; }
+            string characterName = _characterState.Name;
+            if (string.IsNullOrWhiteSpace(characterName))
+            {
+                _viewModel.AddLogMessage("❌ No character name yet.", LogLevel.Warning);
+                return;
+            }
+
+            // The server checks the account security code. With no code configured, older OpenMU
+            // builds compare against "" and never accept the password; use "empty" to send "".
+            string code;
+            if (args.Length >= 1 && args[0].Equals("empty", StringComparison.OrdinalIgnoreCase))
+            {
+                code = string.Empty;
+            }
+            else if (args.Length >= 1)
+            {
+                code = string.Join(' ', args);
+            }
+            else
+            {
+                code = _settings.Password;
+            }
+            if (string.IsNullOrEmpty(code) && args.Length == 0)
+            {
+                _viewModel.AddLogMessage("❌ No hay código/password configurado. Usá: guildleave <código>", LogLevel.Warning);
+                return;
+            }
+
+            _viewModel.AddLogMessage($"🛡️ Solicitando salir del guild como {characterName}...", LogLevel.Information);
+            await _characterService.SendGuildKickPlayerRequestAsync(characterName, code);
+        }
+
+        private async Task HandleGuildKickCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot kick guild member - not in game.", LogLevel.Warning); return; }
+            if (args.Length < 1)
+            {
+                _viewModel.AddLogMessage("Usage: guildkick <playerName> [código]", LogLevel.Warning);
+                return;
+            }
+
+            string playerName = args[0];
+            string code = args.Length >= 2 ? string.Join(' ', args.Skip(1)) : _settings.Password;
+            if (string.IsNullOrEmpty(code))
+            {
+                _viewModel.AddLogMessage("❌ No hay código/password configurado.", LogLevel.Warning);
+                return;
+            }
+
+            _viewModel.AddLogMessage($"🛡️ Solicitando kick de {playerName} del guild...", LogLevel.Information);
+            await _characterService.SendGuildKickPlayerRequestAsync(playerName, code);
+        }
+
+        private async Task HandlePartyAcceptCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot accept party - not in game.", LogLevel.Warning); return; }
+            ushort requesterId = 0;
+            if (args.Length >= 1 && !ushort.TryParse(args[0], out requesterId))
+            {
+                _viewModel.AddLogMessage("Usage: partyaccept [requesterId]", LogLevel.Warning);
+                return;
+            }
+            _viewModel.AddLogMessage($"👥 Aceptando invitación de party (requester {requesterId})...", LogLevel.Information);
+            await _characterService.SendPartyInviteResponseAsync(true, requesterId);
+        }
+
+        private async Task HandleNovaCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot cast Nova - not in game.", LogLevel.Warning); return; }
+            ushort selfId = _characterState.Id;
+            if (selfId == 0 || selfId == 0xFFFF)
+            {
+                _viewModel.AddLogMessage("❌ No tengo mi propio ID todavía; esperá a estar en el mundo.", LogLevel.Warning);
+                return;
+            }
+
+            int holdMs = 1500;
+            if (args.Length >= 1 && int.TryParse(args[0], out int parsedMs))
+            {
+                holdMs = Math.Clamp(parsedMs, 0, 6500);
+            }
+            else if (args.Length >= 1 && !args[0].Equals("auto", StringComparison.OrdinalIgnoreCase))
+            {
+                _viewModel.AddLogMessage("Usage: nova [holdMs] [targetId]", LogLevel.Warning);
+                return;
+            }
+
+            ushort targetId = selfId;
+            if (args.Length >= 2 && ushort.TryParse(args[1], out ushort explicitTarget))
+            {
+                targetId = explicitTarget;
+            }
+            else
+            {
+                var nearest = FindNearestMonster(8.0);
+                if (nearest != null) targetId = nearest.Id;
+            }
+
+            _viewModel.AddLogMessage($"☄️ Nova: inicio (skill 58), carga {holdMs} ms, liberación (skill 40) sobre {targetId:X4}...", LogLevel.Information);
+            await _characterService.SendTargetedSkillAsync(58, selfId);
+            await Task.Delay(holdMs);
+            await _characterService.SendTargetedSkillAsync(40, targetId);
         }
 
         private async Task HandleSkillNearCommandAsync(string[] args)
@@ -2584,13 +3119,11 @@ namespace MuOnlineConsole.Client
         }
 
         // Lorencia hunting monster types (0..14); town NPCs use higher type numbers.
-        private static readonly HashSet<ushort> HuntableTypes = new(Enumerable.Range(0, 15).Select(i => (ushort)i));
-
         private NpcScopeObject? FindNearestMonster(double maxDistance)
         {
             return _scopeManager.GetScopeItems(ScopeObjectType.Npc)
                 .OfType<NpcScopeObject>()
-                .Where(n => HuntableTypes.Contains(n.TypeNumber))
+                .Where(n => !NpcDatabase.IsNpc(n.TypeNumber))
                 .Where(n => n.PositionX != 0 || n.PositionY != 0)
                 .Select(n => new
                 {
@@ -2654,11 +3187,7 @@ namespace MuOnlineConsole.Client
                             await TryAutoPotionAsync();
                         }
 
-                        if (_viewModel.HelperPickup && await TryPickupNearbyAsync(_pickupRange))
-                        {
-                            await Task.Delay(500, token);
-                            continue;
-                        }
+                        ScheduleAutoBuffs();
 
                         uint hp = _characterState.CurrentHealth;
                         uint maxHp = Math.Max(1u, _characterState.MaximumHealth);
@@ -2669,8 +3198,9 @@ namespace MuOnlineConsole.Client
                             break;
                         }
 
+                        // Attack first: picking up must never starve combat while monsters are in range.
                         var target = _viewModel.HelperAttack
-                            ? FindNearestMonster(SelectedSkillId > 0 ? Math.Max(_attackRange, 5.0) : _attackRange)
+                            ? FindNearestMonster(SelectedSkillId > 0 ? Math.Max(_attackRange, 3.0) : _attackRange)
                             : null;
                         if (target != null)
                         {
@@ -2679,10 +3209,16 @@ namespace MuOnlineConsole.Client
                             continue;
                         }
 
+                        if (_viewModel.HelperPickup && await TryPickupNearbyAsync(_pickupRange))
+                        {
+                            try { await Task.Delay(200, token); } catch (OperationCanceledException) { break; }
+                            continue;
+                        }
+
                         var far = FindNearestMonster(_chaseRange);
                         if (far != null)
                         {
-                            await WalkNearAsync(far.PositionX, far.PositionY, SelectedSkillId > 0 ? 4.5 : 1.8);
+                            await WalkNearAsync(far.PositionX, far.PositionY, SelectedSkillId > 0 ? 2.5 : 1.8);
                         }
                         else if (_viewModel.HelperRoam)
                         {
@@ -2996,12 +3532,17 @@ namespace MuOnlineConsole.Client
         /// </summary>
         private void SeedKnownNpcPositions()
         {
-            if (_characterState.MapId != 0) return; // Lorencia
-
-            _scopeManager.RememberNpcPosition(255, 123, 135); // Lumen the Barmaid (merchant)
-            _scopeManager.RememberNpcPosition(254, 118, 113); // Pasi the Mage (merchant)
-            _scopeManager.RememberNpcPosition(240, 146, 110); // Safety Guardian (vault keeper)
-            _scopeManager.RememberNpcPosition(371, 130, 126); // Leo the Helper
+            if (_characterState.MapId == 0) // Lorencia
+            {
+                _scopeManager.RememberNpcPosition(255, 123, 135); // Lumen the Barmaid (merchant)
+                _scopeManager.RememberNpcPosition(254, 118, 113); // Pasi the Mage (merchant)
+                _scopeManager.RememberNpcPosition(240, 146, 110); // Safety Guardian (vault keeper)
+                _scopeManager.RememberNpcPosition(371, 130, 126); // Leo the Helper
+            }
+            else if (_characterState.MapId == 51) // Elbeland (Elveland)
+            {
+                _scopeManager.RememberNpcPosition(256, 37, 241); // Lahap (jewel mixing)
+            }
         }
 
         public void SetInGameStatus(bool inGame)
@@ -3205,23 +3746,30 @@ namespace MuOnlineConsole.Client
         /// </summary>
         private void StartFileCommandWatcher()
         {
-            const string commandFilePath = "/tmp/mucc_cmd";
             _ = Task.Run(async () =>
             {
                 while (true)
                 {
                     try
                     {
-                        if (File.Exists(commandFilePath))
+                        foreach (var commandFilePath in new[] { "/tmp/mucc_cmd", "/tmp/mucc_auto_cmd" })
                         {
-                            string content = (await File.ReadAllTextAsync(commandFilePath)).Trim();
-                            try { File.Delete(commandFilePath); } catch { }
-                            foreach (var rawLine in content.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                            try
                             {
-                                string line = rawLine.Trim();
-                                if (line.Length == 0) continue;
-                                _logger.LogInformation("📥 File command: {Command}", line);
-                                _ = Task.Run(() => ProcessCommandAsync(line));
+                                if (!File.Exists(commandFilePath)) continue;
+                                string content = (await File.ReadAllTextAsync(commandFilePath)).Trim();
+                                try { File.Delete(commandFilePath); } catch { }
+                                foreach (var rawLine in content.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                                {
+                                    string line = rawLine.Trim();
+                                    if (line.Length == 0) continue;
+                                    _logger.LogInformation("📥 File command ({File}): {Command}", commandFilePath, line);
+                                    _ = Task.Run(() => ProcessCommandAsync(line));
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger.LogError(ex, "💥 File command watcher error for {File}.", commandFilePath);
                             }
                         }
                     }

@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Text;
 using MUnique.OpenMU.Network.Packets.ClientToServer;
 using MUnique.OpenMU.Network.Packets.ConnectServer;
@@ -135,6 +136,95 @@ namespace MuOnlineConsole.Networking.PacketHandling
             var packet = new TargetedSkill(memory);
             packet.SkillId = skillId;
             packet.TargetId = targetId;
+            return packetSize;
+        }
+
+        /// <summary>
+        /// Builds the ClientReadyAfterMapChange packet (C1 04 F3 12), required after a warp/map change.
+        /// </summary>
+        public static int BuildClientReadyAfterMapChangePacket(IBufferWriter<byte> writer)
+        {
+            const int packetSize = 4;
+            var memory = writer.GetMemory(packetSize).Slice(0, packetSize);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = 0x04;
+            span[2] = 0xF3;
+            span[3] = 0x12;
+            return packetSize;
+        }
+
+        /// <summary>
+        /// Builds a warp command request (C1 0A 8E 02) selecting an entry of the server warp list.
+        /// </summary>
+        public static int BuildWarpCommandPacket(IBufferWriter<byte> writer, ushort warpInfoIndex, uint commandKey = 0)
+        {
+            const int packetSize = 10;
+            var memory = writer.GetMemory(packetSize).Slice(0, packetSize);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = 0x0A;
+            span[2] = 0x8E;
+            span[3] = 0x02;
+            BinaryPrimitives.WriteUInt32LittleEndian(span.Slice(4, 4), commandKey);
+            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(8, 2), warpInfoIndex);
+            return packetSize;
+        }
+
+        /// <summary>
+        /// Builds an EnterGateRequest (C3 08 1C) with gate 0, used by the Wizard Teleport skill:
+        /// bytes 4-5 = gate number (0), byte 6 = target X, byte 7 = target Y.
+        /// </summary>
+        public static int BuildEnterGateRequestPacket(IBufferWriter<byte> writer, ushort gateNumber, byte targetX, byte targetY)
+        {
+            const int packetSize = 8;
+            var memory = writer.GetMemory(packetSize).Slice(0, packetSize);
+            var span = memory.Span;
+            span[0] = 0xC3;
+            span[1] = 0x08;
+            span[2] = 0x1C;
+            span[3] = 0x00;
+            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(4, 2), gateNumber);
+            span[6] = targetX;
+            span[7] = targetY;
+            return packetSize;
+        }
+
+        /// <summary>
+        /// Builds an area skill request packet (used by skills like Evil Spirit, Hellfire, Flame, etc.).
+        /// </summary>
+        public static int BuildAreaSkillPacket(IBufferWriter<byte> writer, ushort skillId, byte targetX, byte targetY, byte rotation, ushort extraTargetId, byte animationCounter = 0)
+        {
+            int packetSize = AreaSkill.Length;
+            var memory = writer.GetMemory(packetSize).Slice(0, packetSize);
+            var packet = new AreaSkill(memory);
+            packet.SkillId = skillId;
+            packet.TargetX = targetX;
+            packet.TargetY = targetY;
+            packet.Rotation = rotation;
+            packet.ExtraTargetId = extraTargetId;
+            packet.AnimationCounter = animationCounter;
+            return packetSize;
+        }
+
+        /// <summary>
+        /// Builds a GuildKickPlayerRequest (C1 53) used both for leaving your own guild (playerName = own name)
+        /// and for guild masters to kick someone. SecurityCode is read from offset 13.
+        /// </summary>
+        public static int BuildGuildKickPlayerRequestPacket(IBufferWriter<byte> writer, string playerName, string securityCode)
+        {
+            byte[] nameBytes = Encoding.UTF8.GetBytes(playerName ?? string.Empty);
+            byte[] codeBytes = Encoding.UTF8.GetBytes(securityCode ?? string.Empty);
+            int packetSize = 13 + codeBytes.Length + 1;
+            var memory = writer.GetMemory(packetSize).Slice(0, packetSize);
+            var span = memory.Span;
+            span.Clear();
+            span[0] = 0xC1;
+            span[1] = (byte)packetSize;
+            span[2] = 0x53;
+            nameBytes.AsSpan(0, Math.Min(10, nameBytes.Length)).CopyTo(span.Slice(3, 10));
+            codeBytes.CopyTo(span.Slice(13));
+            span[13 + codeBytes.Length] = 0x00;
             return packetSize;
         }
 

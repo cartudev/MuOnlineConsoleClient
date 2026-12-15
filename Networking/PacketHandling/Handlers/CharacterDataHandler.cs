@@ -26,6 +26,23 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
             _targetVersion = targetVersion;
         }
 
+        [PacketHandler(0x1C, 0x0F)] // MapChanged
+        public Task HandleMapChangedAsync(Memory<byte> packet)
+        {
+            try
+            {
+                var mapChanged = new MapChanged(packet);
+                _logger.LogInformation("🗺️ MapChanged: map={Map} pos=({X},{Y}) isMapChange={IsMapChange}",
+                    mapChanged.MapNumber, mapChanged.PositionX, mapChanged.PositionY, mapChanged.IsMapChange);
+                _client.HandleMapChanged(mapChanged.MapNumber, mapChanged.PositionX, mapChanged.PositionY, mapChanged.IsMapChange);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error processing MapChanged (1C, 0F).");
+            }
+            return Task.CompletedTask;
+        }
+
         [PacketHandler(0xF3, 0x03)] // CharacterInformation
         public Task HandleCharacterInformationAsync(Memory<byte> packet)
         {
@@ -73,6 +90,7 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
                 // Update CharacterState with data FROM THIS PACKET
                 _characterState.UpdatePosition(x, y);
                 _characterState.UpdateMap(mapId); // Update state first
+                _client.PrepareForWorldEntry();
                 _characterState.UpdateLevelAndExperience(level, currentExp, nextExp, levelUpPoints);
                 _characterState.UpdateStats(str, agi, vit, ene, cmd);
                 _characterState.UpdateMaximumHealthShield(maxHp, maxSd);

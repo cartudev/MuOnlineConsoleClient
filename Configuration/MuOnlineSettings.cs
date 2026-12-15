@@ -39,5 +39,17 @@ namespace MuOnlineConsole.Configuration
 
         /// <summary>Inventory zoom factor (1.0 = default size).</summary>
         public double InventoryScale { get; set; } = 1.0;
+
+        /// <summary>
+        /// Item names (or short aliases like "bless", "soul", "life", "chaos", "creation")
+        /// that the automatic pickup will pick up. Empty/null means pick up everything.
+        /// </summary>
+        public List<string>? PickupFilter { get; set; }
+
+        /// <summary>Names of players whose party invitations are auto-accepted. Empty/null accepts all when PartyAutoAccept is on.</summary>
+        public List<string>? PartyAutoAcceptFrom { get; set; }
+
+        /// <summary>Optional whisper messages sent once per player when they enter the visible scope.</summary>
+        public Dictionary<string, string>? AutoWhisper { get; set; }
     }
 }

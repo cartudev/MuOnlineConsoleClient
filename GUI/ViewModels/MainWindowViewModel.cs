@@ -172,6 +172,10 @@ namespace MuOnlineConsole.GUI.ViewModels
         [ObservableProperty] private ObservableCollection<MapObjectViewModel> _mapObjects = new();
         private readonly ConcurrentDictionary<ushort, MapObjectViewModel> _mapObjectDictionary = new();
 
+        /// <summary>Background image of the current map (oriented like the collision overlay).</summary>
+        [ObservableProperty] private Bitmap? _mapBackground;
+        private int _mapBackgroundMapId = -1;
+
         /// <summary>
         /// Semi-transparent overlay showing blocked terrain cells for the current map.
         /// </summary>
@@ -304,17 +308,16 @@ namespace MuOnlineConsole.GUI.ViewModels
         {
             get
             {
-                if (!IsInGame || _characterState.ExperienceForNextLevel == 0) return "N/A";
-                double percentage = (_characterState.Experience / (double)_characterState.ExperienceForNextLevel) * 100;
-                return $"{percentage:F1}%"; // Format to one decimal place
+                if (!IsInGame || _characterState.ExperienceNeededForCurrentLevel == 0) return "N/A";
+                return $"{_characterState.ExperiencePercentage:F1}%";
             }
         }
         public double CharExperiencePercentage
         {
             get
             {
-                if (!IsInGame || _characterState.ExperienceForNextLevel == 0) return 0;
-                return (_characterState.Experience / (double)_characterState.ExperienceForNextLevel) * 100;
+                if (!IsInGame || _characterState.ExperienceNeededForCurrentLevel == 0) return 0;
+                return _characterState.ExperiencePercentage;
             }
         }
 
@@ -1224,6 +1227,47 @@ namespace MuOnlineConsole.GUI.ViewModels
         /// <summary>
         /// Updates the character stats display in the UI.
         /// </summary>
+        /// <summary>Loads the map background image for the current map, if one is bundled.</summary>
+        private void RefreshMapBackground()
+        {
+            ushort mapId = _characterState.MapId;
+            if (_mapBackgroundMapId == mapId)
+            {
+                return;
+            }
+
+            _mapBackgroundMapId = mapId;
+
+            string? imageName = mapId switch
+            {
+                0 => "Lorencia",
+                2 => "Devias",
+                3 => "Noria",
+                4 => "LostTower",
+                7 => "Atlans",
+                10 => "Icarus",
+                51 => "Elbeland",
+                _ => null,
+            };
+
+            if (imageName == null)
+            {
+                MapBackground = null;
+                return;
+            }
+
+            try
+            {
+                using var stream = AssetLoader.Open(new Uri($"avares://MuOnlineConsole/Assets/Maps/{imageName}.webp"));
+                MapBackground = new Bitmap(stream);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not load the map background for map {MapId}.", mapId);
+                MapBackground = null;
+            }
+        }
+
         /// <summary>
         /// Builds a semi-transparent bitmap with the blocked cells of the current map,
         /// so the map view shows walls and not just the object dots.
@@ -1386,6 +1430,7 @@ namespace MuOnlineConsole.GUI.ViewModels
         {
             Dispatcher.UIThread.InvokeAsync(() =>
             {
+                RefreshMapBackground();
                 RefreshTerrainOverlay();
 
                 // Update list for the Stats tab (remains unchanged)

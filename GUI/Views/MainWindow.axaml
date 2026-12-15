@@ -928,9 +928,9 @@
                                               PointerReleased="OnMapPointerReleased"
                                               Background="Transparent"
                                               Cursor="Hand">
-                                        <!-- Map Base Image -->
+                                        <!-- Map Base Image: current map, refreshed on map change -->
                                         <Image x:Name="MapBaseImage"
-                                               Source="avares://MuOnlineConsole/Assets/Maps/Lorencia.webp"
+                                               Source="{Binding MapBackground}"
                                                Width="{Binding MapWidth}"
                                                Height="{Binding MapHeight}"
                                                Stretch="Fill"

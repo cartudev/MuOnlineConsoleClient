@@ -109,6 +109,30 @@ namespace MuOnlineConsole.Networking.Services
         }
 
         /// <summary>
+        /// Sends a GuildKickPlayerRequest (C1 53). Sending the own character name leaves the guild.
+        /// </summary>
+        public async Task SendGuildKickPlayerRequestAsync(string playerName, string securityCode)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send GuildKickPlayerRequest.");
+                return;
+            }
+            _logger.LogInformation("🛡️ Sending GuildKickPlayerRequest for {PlayerName}...", playerName);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildGuildKickPlayerRequestPacket(_connectionManager.Connection.Output, playerName, securityCode)
+                );
+                _logger.LogInformation("✔️ GuildKickPlayerRequest sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending GuildKickPlayerRequest.");
+            }
+        }
+
+        /// <summary>
         /// Talks to an NPC (opens its dialog).
         /// </summary>
         public async Task SendTalkToNpcAsync(ushort npcId)
@@ -222,6 +246,100 @@ namespace MuOnlineConsole.Networking.Services
             catch (Exception ex)
             {
                 _logger.LogError(ex, "💥 Error while sending TargetedSkill.");
+            }
+        }
+
+        /// <summary>
+        /// Sends ClientReadyAfterMapChange (C1 F3 12), which lets the server re-add the player after a warp.
+        /// </summary>
+        public async Task SendClientReadyAfterMapChangeAsync()
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                return;
+            }
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildClientReadyAfterMapChangePacket(_connectionManager.Connection.Output)
+                );
+                _logger.LogInformation("✔️ ClientReadyAfterMapChange sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending ClientReadyAfterMapChange.");
+            }
+        }
+
+        /// <summary>
+        /// Sends a warp command (C1 8E 02) using an index of the server warp list.
+        /// </summary>
+        public async Task SendWarpCommandAsync(ushort warpInfoIndex)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send warp command.");
+                return;
+            }
+            _logger.LogInformation("🌀 Sending WarpCommand index {Index}...", warpInfoIndex);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildWarpCommandPacket(_connectionManager.Connection.Output, warpInfoIndex)
+                );
+                _logger.LogInformation("✔️ WarpCommand sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending WarpCommand.");
+            }
+        }
+
+        /// <summary>
+        /// Sends an EnterGateRequest with gate 0 for the Wizard Teleport skill to a map coordinate.
+        /// </summary>
+        public async Task SendEnterGateRequestAsync(ushort gateNumber, byte targetX, byte targetY)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send EnterGateRequest.");
+                return;
+            }
+            _logger.LogInformation("🌀 Sending EnterGateRequest gate {Gate} target ({X},{Y})...", gateNumber, targetX, targetY);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildEnterGateRequestPacket(_connectionManager.Connection.Output, gateNumber, targetX, targetY)
+                );
+                _logger.LogInformation("✔️ EnterGateRequest sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending EnterGateRequest.");
+            }
+        }
+
+        /// <summary>
+        /// Sends an area skill cast (C3 1E) for area skills like Evil Spirit, Hellfire, Flame, etc.
+        /// </summary>
+        public async Task SendAreaSkillAsync(ushort skillId, byte targetX, byte targetY, byte rotation, ushort extraTargetId, byte animationCounter = 0)
+        {
+            if (!_connectionManager.IsConnected)
+            {
+                _logger.LogError("🔒 No connection – cannot send area skill request.");
+                return;
+            }
+            _logger.LogInformation("✨ Sending AreaSkill id {SkillId} at ({X},{Y}) rot {Rot} extraTarget {TargetId:X4}...", skillId, targetX, targetY, rotation, extraTargetId);
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildAreaSkillPacket(_connectionManager.Connection.Output, skillId, targetX, targetY, rotation, extraTargetId, animationCounter)
+                );
+                _logger.LogInformation("✔️ AreaSkill sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending AreaSkill.");
             }
         }
 
