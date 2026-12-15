@@ -55,7 +55,8 @@ namespace MuOnlineConsole.Client
         private CancellationTokenSource? _farmCts;
         private CancellationTokenSource? _cancellationTokenSource;
         private bool _autoReconnect = true;
-        private volatile bool _reconnectRunning;
+        private int _reconnectRunning;
+        private int _disconnectHandling;
         private string? _lastCharacterName;
         private volatile bool _disposing;
         private DateTime _lastPacketAt = DateTime.UtcNow;
@@ -3582,15 +3583,24 @@ namespace MuOnlineConsole.Client
             return new ValueTask(_packetRouter.RoutePacketAsync(sequence));
         }
 
-        private ValueTask HandleDisconnectAsync()
+        private async ValueTask HandleDisconnectAsync()
         {
-            _currentState = ClientConnectionState.Disconnected;
-            _viewModel.UpdateConnectionState(_currentState);
-            _viewModel.AddLogMessage("🔌 Connection lost.", LogLevel.Warning);
-            SetInGameStatus(false);
-            var result = _packetRouter.OnDisconnected();
-            ScheduleReconnect();
-            return new ValueTask(result);
+            // A disconnect can be reported by both the old connection and the packet router (and by the
+            // watchdog); handle it once so we don't spawn competing reconnect loops/sessions.
+            if (Interlocked.Exchange(ref _disconnectHandling, 1) != 0) return;
+            try
+            {
+                _currentState = ClientConnectionState.Disconnected;
+                _viewModel.UpdateConnectionState(_currentState);
+                _viewModel.AddLogMessage("🔌 Connection lost.", LogLevel.Warning);
+                SetInGameStatus(false);
+                await _packetRouter.OnDisconnected();
+                ScheduleReconnect();
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _disconnectHandling, 0);
+            }
         }
 
         /// <summary>
@@ -3598,7 +3608,8 @@ namespace MuOnlineConsole.Client
         /// </summary>
         private void ScheduleReconnect()
         {
-            if (!_autoReconnect || _reconnectRunning || _disposing) return;
+            if (!_autoReconnect || _disposing) return;
+            if (Interlocked.CompareExchange(ref _reconnectRunning, 1, 0) != 0) return;
             _ = Task.Run(ReconnectLoopAsync);
         }
 
@@ -3609,7 +3620,6 @@ namespace MuOnlineConsole.Client
         /// </summary>
         private async Task ReconnectLoopAsync()
         {
-            _reconnectRunning = true;
             int attempt = 0;
             try
             {
@@ -3689,7 +3699,7 @@ namespace MuOnlineConsole.Client
             }
             finally
             {
-                _reconnectRunning = false;
+                Interlocked.Exchange(ref _reconnectRunning, 0);
             }
         }
 
