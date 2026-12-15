@@ -3650,34 +3650,57 @@ namespace MuOnlineConsole.Client
                         }
 
                         await RequestServerList();
-                        if (!await WaitUntilAsync(() => _currentState == ClientConnectionState.ReceivedServerList, 15000))
+                        // The UI auto-connect flow can immediately advance the state past
+                        // ReceivedServerList. Wait for a state at least that far instead of
+                        // polling for the transient state exactly, otherwise the loop thinks the
+                        // server list never arrived and later disconnects a healthy session.
+                        if (!await WaitUntilAsync(() => IsStateAtLeast(ClientConnectionState.ReceivedServerList), 15000))
                         {
                             _viewModel.AddLogMessage("♻️ No server list received; retrying.", LogLevel.Warning);
                             continue;
                         }
 
-                        ushort serverId = _serverList.FirstOrDefault()?.ServerId ?? 0;
-                        await HandleServerSelectionAsync(serverId);
-                        if (!await WaitUntilAsync(() => _currentState == ClientConnectionState.ConnectedToGameServer, 30000))
+                        if (_currentState == ClientConnectionState.ReceivedServerList)
+                        {
+                            ushort serverId = _serverList.FirstOrDefault()?.ServerId ?? 0;
+                            await HandleServerSelectionAsync(serverId);
+                        }
+
+                        if (!await WaitUntilAsync(() => IsStateAtLeast(ClientConnectionState.ConnectedToGameServer), 30000))
                         {
                             _viewModel.AddLogMessage("♻️ Could not reach the Game Server; retrying.", LogLevel.Warning);
                             continue;
                         }
 
-                        // GameServerEntered (F1 00) triggers the login automatically.
-                        if (!await WaitUntilAsync(() => _pendingCharacterSelection is { Count: > 0 }, 25000))
+                        // GameServerEntered (F1 00) triggers the login automatically, and the
+                        // character list handler starts the auto-select flow. Wait for either path.
+                        if (!await WaitUntilAsync(() => _pendingCharacterSelection is { Count: > 0 }
+                                                 || _currentState == ClientConnectionState.SelectingCharacter
+                                                 || _characterState.IsInGame, 25000))
                         {
                             _viewModel.AddLogMessage("♻️ Character list not received; retrying.", LogLevel.Warning);
                             continue;
                         }
 
-                        string characterName = _lastCharacterName ?? _pendingCharacterSelection![0].Name;
-                        await HandleSelectCharacterCommandAsync(characterName);
+                        if (_currentState == ClientConnectionState.ConnectedToGameServer && _pendingCharacterSelection is { Count: > 0 })
+                        {
+                            // Give the UI auto-select a moment first, to avoid sending two competing
+                            // SelectCharacter requests for the same session.
+                            await Task.Delay(500);
+                            if (_currentState == ClientConnectionState.ConnectedToGameServer && _pendingCharacterSelection is { Count: > 0 })
+                            {
+                                string pendingName = _lastCharacterName ?? _pendingCharacterSelection[0].Name;
+                                await HandleSelectCharacterCommandAsync(pendingName);
+                            }
+                        }
+
                         if (!await WaitUntilAsync(() => _characterState.IsInGame, 25000))
                         {
                             _viewModel.AddLogMessage("♻️ Character did not enter the world; retrying.", LogLevel.Warning);
                             continue;
                         }
+
+                        string characterName = _lastCharacterName ?? _characterState.Name ?? "?";
 
                         _viewModel.AddLogMessage($"♻️ Reconnected as {characterName}.", LogLevel.Information);
                         if (_followTargetName != null && _followCts == null)
@@ -3701,6 +3724,12 @@ namespace MuOnlineConsole.Client
             {
                 Interlocked.Exchange(ref _reconnectRunning, 0);
             }
+        }
+
+        private bool IsStateAtLeast(ClientConnectionState target)
+        {
+            var state = _currentState;
+            return state != ClientConnectionState.Disconnected && state >= target;
         }
 
         private static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs)
