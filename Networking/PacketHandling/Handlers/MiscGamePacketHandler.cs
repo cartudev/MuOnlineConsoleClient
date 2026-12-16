@@ -595,9 +595,75 @@ namespace MuOnlineConsole.Networking.PacketHandling.Handlers
             try
             {
                 var stateList = new QuestStateList(packet);
-                _logger.LogInformation("❓ Received QuestStateList: {Count} active/completed quests.", stateList.QuestCount);
+                _logger.LogInformation("❓ Received QuestStateList: {Count} active/completed quests. Raw={Data}", stateList.QuestCount, Convert.ToHexString(packet.Span));
             }
             catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing QuestStateList (F6, 1A)."); }
+            return Task.CompletedTask;
+        }
+
+        [PacketHandler(0xA4, 0x00)] // LegacyQuestMonsterKillInfo (quest kill counts)
+        public Task HandleLegacyQuestMonsterKillInfoAsync(Memory<byte> packet)
+        {
+            try
+            {
+                if (packet.Length < 8) return Task.CompletedTask;
+                byte result = packet.Span[4];
+                byte questIndex = packet.Span[5];
+                var kills = new List<(uint Monster, uint Count)>();
+                int offset = 8;
+                while (offset + 8 <= packet.Length)
+                {
+                    uint monster = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(packet.Span.Slice(offset, 4));
+                    uint count = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(packet.Span.Slice(offset + 4, 4));
+                    if (monster != 0 || count != 0) kills.Add((monster, count));
+                    offset += 8;
+                }
+                _logger.LogInformation("📜 LegacyQuestMonsterKillInfo: result={Result}, quest={Quest}, kills={Kills} raw={Data}",
+                    result, questIndex, string.Join(", ", kills.Select(k => $"{k.Monster}:{k.Count}")), Convert.ToHexString(packet.Span));
+                _client.UpdateQuestKillInfo(result, questIndex, kills);
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing LegacyQuestMonsterKillInfo (A4, 00)."); }
+            return Task.CompletedTask;
+        }
+
+        [PacketHandler(0x53, PacketRouter.NoSubCode)] // GuildKickResponse (own request result)
+        public Task HandleGuildKickResponseAsync(Memory<byte> packet)
+        {
+            try
+            {
+                byte result = packet.Length >= 4 ? packet.Span[3] : (byte)255;
+                string resultText = result switch
+                {
+                    0 => "FailedPasswordIncorrect (código/password incorrecto)",
+                    1 => "KickSucceeded",
+                    2 => "KickFailedBecausePlayerIsNotGuildMaster",
+                    3 => "Failed",
+                    4 => "GuildDisband",
+                    5 => "GuildMemberWithdrawn",
+                    _ => $"Unknown({result})",
+                };
+                _logger.LogInformation("🛡️ GuildKickResponse result={Result} ({Text})", result, resultText);
+                _client.ViewModel.AddLogMessage($"🛡️ GuildKickResponse: {resultText}", result is 1 or 4 or 5 ? LogLevel.Information : LogLevel.Warning);
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing GuildKickResponse (53)."); }
+            return Task.CompletedTask;
+        }
+
+        [PacketHandler(0xBA, PacketRouter.NoSubCode)] // SkillStageUpdate (Nova charge stages)
+        public Task HandleSkillStageUpdateAsync(Memory<byte> packet)
+        {
+            try
+            {
+                if (packet.Length >= 7)
+                {
+                    ushort objectId = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(packet.Span.Slice(3, 2));
+                    byte skillNumber = packet.Span[5];
+                    byte stage = packet.Span[6];
+                    _logger.LogInformation("🔋 SkillStageUpdate: object={ObjectId:X4}, skill={SkillNumber}, stage={Stage}", objectId, skillNumber, stage);
+                    _client.ViewModel.AddLogMessage($"🔋 Carga de skill {skillNumber}: etapa {stage}", LogLevel.Debug);
+                }
+            }
+            catch (Exception ex) { _logger.LogError(ex, "💥 Error parsing SkillStageUpdate (BA)."); }
             return Task.CompletedTask;
         }
 

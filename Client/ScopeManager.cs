@@ -20,6 +20,17 @@ namespace MuOnlineConsole.Client
         // keeper which is currently out of the scope range.
         private readonly ConcurrentDictionary<ushort, (byte X, byte Y)> _knownNpcPositions = new();
 
+        // Last seen player names by masked/raw id, so party invites can be attributed even if
+        // the requester left the visible scope right before the invite packet arrives.
+        private readonly ConcurrentDictionary<ushort, string> _knownPlayerNames = new();
+
+        public string? GetKnownPlayerName(ushort id)
+        {
+            if (_knownPlayerNames.TryGetValue(id, out var name)) return name;
+            ushort masked = (ushort)(id & 0x7FFF);
+            return _knownPlayerNames.TryGetValue(masked, out name) ? name : null;
+        }
+
         public (byte X, byte Y)? GetKnownNpcPosition(ushort typeNumber)
             => _knownNpcPositions.TryGetValue(typeNumber, out var pos) ? pos : null;
 
@@ -53,6 +64,11 @@ namespace MuOnlineConsole.Client
         /// <param name="name">The name of the player.</param>
         public void AddOrUpdatePlayerInScope(ushort maskedId, ushort rawId, byte x, byte y, string name)
         {
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                _knownPlayerNames[maskedId] = name;
+                _knownPlayerNames[rawId] = name;
+            }
             var player = new PlayerScopeObject(maskedId, rawId, x, y, name);
             _objectsInScope.AddOrUpdate(maskedId, player, (_, existing) =>
             {
@@ -301,7 +317,7 @@ namespace MuOnlineConsole.Client
         /// Finds the raw ID of the nearest pickupable item (Item or Money) in scope.
         /// </summary>
         /// <returns>The raw ID of the nearest pickupable item, or <c>null</c> if no items or money are in pickup range.</returns>
-        public ushort? FindNearestPickupItemRawId()
+        public ushort? FindNearestPickupItemRawId(Func<ScopeObject, bool>? predicate = null)
         {
             double minDistanceSq = double.MaxValue;
             ScopeObject? nearestObject = null;
@@ -311,6 +327,7 @@ namespace MuOnlineConsole.Client
 
             foreach (var obj in groundItems)
             {
+                if (predicate != null && !predicate(obj)) continue;
                 if (obj.PositionX == 0 && obj.PositionY == 0)
                 {
                     continue; // Ignore items with invalid (0,0) position

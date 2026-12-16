@@ -64,6 +64,22 @@ namespace MuOnlineConsole.Client
         public ushort Level { get; set; } = 1;
         public ulong Experience { get; set; } = 0;
         public ulong ExperienceForNextLevel { get; set; } = 1;
+
+        /// <summary>Total accumulated experience required to reach the current level.</summary>
+        public ulong ExperienceForCurrentLevel => (ulong)ExperienceTable.GetTotalExperienceForLevel(Level);
+
+        /// <summary>Experience gained into the current level (current total minus level start).</summary>
+        public ulong ExperienceIntoLevel => Experience > ExperienceForCurrentLevel ? Experience - ExperienceForCurrentLevel : 0;
+
+        /// <summary>Experience needed to go from the current level to the next one.</summary>
+        public ulong ExperienceNeededForCurrentLevel => ExperienceForNextLevel > ExperienceForCurrentLevel
+            ? ExperienceForNextLevel - ExperienceForCurrentLevel
+            : 0;
+
+        /// <summary>Progress within the current level, 0..100.</summary>
+        public double ExperiencePercentage => ExperienceNeededForCurrentLevel > 0
+            ? Math.Min(100.0, (ExperienceIntoLevel / (double)ExperienceNeededForCurrentLevel) * 100.0)
+            : 0;
         public ushort LevelUpPoints { get; set; } = 0;
         public ushort MasterLevel { get; set; } = 0;
         public ulong MasterExperience { get; set; } = 0;
@@ -546,12 +562,12 @@ namespace MuOnlineConsole.Client
             if (MasterLevel > 0)
             {
                 stats.Add(new KeyValuePair<string, string>("Master Level", $"{MasterLevel} ({MasterLevelUpPoints} Points)"));
-                stats.Add(new KeyValuePair<string, string>("Exp", $"{Experience:N0} / {ExperienceForNextLevel:N0}"));
+                stats.Add(new KeyValuePair<string, string>("Exp", $"{ExperienceIntoLevel:N0} / {ExperienceNeededForCurrentLevel:N0}"));
                 stats.Add(new KeyValuePair<string, string>("M.Exp", $"{MasterExperience:N0} / {MasterExperienceForNextLevel:N0}"));
             }
             else
             {
-                stats.Add(new KeyValuePair<string, string>("Exp", $"{Experience:N0} / {ExperienceForNextLevel:N0}"));
+                stats.Add(new KeyValuePair<string, string>("Exp", $"{ExperienceIntoLevel:N0} / {ExperienceNeededForCurrentLevel:N0}"));
             }
 
             stats.Add(new KeyValuePair<string, string>("Map", $"{MapDatabase.GetMapName(MapId)} ({MapId})"));
@@ -586,7 +602,7 @@ namespace MuOnlineConsole.Client
             {
                 sb.AppendLine($"  Master Level: {MasterLevel} ({MasterLevelUpPoints} Points)");
             }
-            sb.AppendLine($"  Exp: {Experience:N0} / {ExperienceForNextLevel:N0}");
+            sb.AppendLine($"  Exp: {ExperienceIntoLevel:N0} / {ExperienceNeededForCurrentLevel:N0} ({ExperiencePercentage:F1}%) [total {Experience:N0}]");
             if (MasterLevel > 0)
             {
                 sb.AppendLine($"  M.Exp: {MasterExperience:N0} / {MasterExperienceForNextLevel:N0}");
