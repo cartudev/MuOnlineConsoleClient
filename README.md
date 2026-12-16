@@ -169,6 +169,31 @@ MuOnlineConsole/
     dotnet run
     ```
 
+### Quick connect to MU Insta
+
+A ready-to-use example for **muinsta.com** is included as `appsettings.muinsta.example.json`
+(Connect Server `muinsta.com:44405`, Game Server `muinsta.com:55901`, Season 6 client
+version `10404` and the direction map used by this server). It contains **no credentials**.
+
+The simplest way to launch against MU Insta:
+
+```bash
+# 1. Creates appsettings.local.json from the MU Insta example (first run only)
+./run-muinsta.sh
+# 2. Edit your account credentials in appsettings.local.json:
+#    MuOnlineSettings.Username  -> your MU Insta account
+#    MuOnlineSettings.Password  -> your MU Insta password
+# 3. Start the client:
+./run-muinsta.sh
+```
+
+`run-muinsta.sh` refuses to start while the placeholder credentials are unchanged and then
+calls `run-local.sh`, which builds Release, copies `appsettings.local.json` over the output
+`appsettings.json` and launches the client. `appsettings.local.json` is ignored by Git, so
+your credentials are never committed. You can add optional settings there too (for example
+`PickupFilter`, `PartyAutoAcceptFrom`, `AutoWhisper` or `Logging.LogLevel.Default`).
+The build also needs the map collision files in `maps/` (not shipped in the repository).
+
 ## Usage
 
 When launched, the application window will appear.
