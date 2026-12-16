@@ -2126,8 +2126,36 @@ namespace MuOnlineConsole.Client
             }
             else if (args.Length == 2 && args[0].Equals("unmix", StringComparison.OrdinalIgnoreCase) && byte.TryParse(args[1], out byte sourceSlot))
             {
-                await _characterService.SendLahapJewelMixAsync(1, 0, 0, sourceSlot);
-                _viewModel.AddLogMessage($"💎 Deshaciendo stack del slot {sourceSlot}...", LogLevel.Information);
+                // The server identifies which jewel mix is being unmixed from itemType, so infer it
+                // from the packed jewel in the source slot instead of always sending 0 (Bless).
+                var packedData = _characterState.GetInventoryItems().GetValueOrDefault(sourceSlot);
+                if (packedData == null || packedData.Length < 6)
+                {
+                    _viewModel.AddLogMessage($"💎 No hay item en el slot {sourceSlot}.", LogLevel.Warning);
+                    return;
+                }
+
+                byte unmixType = 0;
+                if ((byte)(packedData[5] >> 4) == 12)
+                {
+                    unmixType = packedData[0] switch
+                    {
+                        30 => 0,  // Bless
+                        31 => 1,  // Soul
+                        136 => 2, // Life
+                        137 => 3, // Creation
+                        138 => 4, // Guardian
+                        139 => 5, // Gemstone
+                        140 => 6, // Harmony
+                        141 => 7, // Chaos
+                        142 => 8, // Lower refine stone
+                        143 => 9, // Higher refine stone
+                        _ => 0,
+                    };
+                }
+
+                await _characterService.SendLahapJewelMixAsync(1, unmixType, 0, sourceSlot);
+                _viewModel.AddLogMessage($"💎 Deshaciendo stack del slot {sourceSlot} (tipo {unmixType})...", LogLevel.Information);
             }
             else
             {
