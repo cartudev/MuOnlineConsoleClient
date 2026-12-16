@@ -478,6 +478,51 @@ namespace MuOnlineConsole.Networking.PacketHandling
         }
 
         /// <summary>
+        /// Builds a legacy quest state list request (C1 03 A0).
+        /// </summary>
+        public static int BuildLegacyQuestStateRequestPacket(IBufferWriter<byte> writer)
+        {
+            const int length = 3;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = length;
+            span[2] = 0xA0;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds a legacy quest state set request (C1 05 A2 &lt;quest&gt; &lt;state&gt;).
+        /// </summary>
+        public static int BuildLegacyQuestStateSetRequestPacket(IBufferWriter<byte> writer, byte questNumber, byte newState)
+        {
+            const int length = 5;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = length;
+            span[2] = 0xA2;
+            span[3] = questNumber;
+            span[4] = newState;
+            return length;
+        }
+
+        /// <summary>
+        /// Builds an NPC action request (C1 04 D0 &lt;subcode&gt;), e.g. EnterOnWerewolf (7) or EnterOnGatekeeper (8).
+        /// </summary>
+        public static int BuildNpcActionRequestPacket(IBufferWriter<byte> writer, byte subCode)
+        {
+            const int length = 4;
+            var memory = writer.GetMemory(length).Slice(0, length);
+            var span = memory.Span;
+            span[0] = 0xC1;
+            span[1] = length;
+            span[2] = 0xD0;
+            span[3] = subCode;
+            return length;
+        }
+
+        /// <summary>
         /// Builds a drop item request (C3 23).
         /// </summary>
         public static int BuildDropItemRequestPacket(IBufferWriter<byte> writer, byte x, byte y, byte itemSlot)

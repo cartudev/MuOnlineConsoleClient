@@ -485,6 +485,63 @@ namespace MuOnlineConsole.Networking.Services
         }
 
         /// <summary>
+        /// Requests the legacy quest state list.
+        /// </summary>
+        public async Task SendLegacyQuestStateRequestAsync()
+        {
+            if (!_connectionManager.IsConnected) return;
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildLegacyQuestStateRequestPacket(_connectionManager.Connection.Output)
+                );
+                _logger.LogInformation("📜 Legacy quest state request sent.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while requesting legacy quest state.");
+            }
+        }
+
+        /// <summary>
+        /// Sends a legacy quest state change (start/complete/cancel).
+        /// </summary>
+        public async Task SendLegacyQuestStateSetRequestAsync(byte questNumber, byte newState)
+        {
+            if (!_connectionManager.IsConnected) return;
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildLegacyQuestStateSetRequestPacket(_connectionManager.Connection.Output, questNumber, newState)
+                );
+                _logger.LogInformation("📜 Legacy quest state set sent: quest={Quest} state={State}.", questNumber, newState);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while setting legacy quest state.");
+            }
+        }
+
+        /// <summary>
+        /// Sends an NPC action request sub-packet (e.g. enter quest maps).
+        /// </summary>
+        public async Task SendNpcActionRequestAsync(byte subCode)
+        {
+            if (!_connectionManager.IsConnected) return;
+            try
+            {
+                await _connectionManager.Connection.SendAsync(() =>
+                    PacketBuilder.BuildNpcActionRequestPacket(_connectionManager.Connection.Output, subCode)
+                );
+                _logger.LogInformation("🗨️ NPC action request sent: subcode={SubCode}.", subCode);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error while sending NPC action request.");
+            }
+        }
+
+        /// <summary>
         /// Requests the current party list.
         /// </summary>
         public async Task SendPartyListRequestAsync()

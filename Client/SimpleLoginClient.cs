@@ -555,6 +555,10 @@ namespace MuOnlineConsole.Client
                     else _viewModel.AddLogMessage("Usage: partyinvite <playerId>", LogLevel.Warning);
                     break;
                 case "partylist": await _characterService.SendPartyListRequestAsync(); break;
+                case "queststate": await _characterService.SendLegacyQuestStateRequestAsync(); break;
+                case "questset": await HandleQuestSetCommandAsync(args); break;
+                case "npcaction": await HandleNpcActionCommandAsync(args); break;
+                case "gate": await HandleGateCommandAsync(args); break;
                 case "partyauto":
                     if (args.Length == 1 && (args[0] == "on" || args[0] == "off"))
                     {
@@ -2958,6 +2962,68 @@ namespace MuOnlineConsole.Client
 
             string message = string.Join(' ', args);
             await _characterService.SendPublicChatAsync(_characterState.Name, message);
+        }
+
+        private async Task HandleQuestSetCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot change quest state - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 2 || !byte.TryParse(args[0], out byte questNumber))
+            {
+                _viewModel.AddLogMessage("Usage: questset <questNumber> <active|complete|inactive|1|2|3>", LogLevel.Warning);
+                return;
+            }
+
+            byte newState;
+            switch (args[1].ToLowerInvariant())
+            {
+                case "active": newState = 1; break;
+                case "complete": newState = 2; break;
+                case "inactive": newState = 3; break;
+                default:
+                    if (!byte.TryParse(args[1], out newState) || newState is < 1 or > 3)
+                    {
+                        _viewModel.AddLogMessage("Usage: questset <questNumber> <active|complete|inactive|1|2|3>", LogLevel.Warning);
+                        return;
+                    }
+                    break;
+            }
+
+            await _characterService.SendLegacyQuestStateSetRequestAsync(questNumber, newState);
+        }
+
+        private async Task HandleNpcActionCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot send NPC action - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 1)
+            {
+                _viewModel.AddLogMessage("Usage: npcaction <subcode>  (7=enter barracks, 8=enter refuge)", LogLevel.Warning);
+                return;
+            }
+
+            string raw = args[0];
+            byte subCode;
+            bool parsed = raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? byte.TryParse(raw[2..], System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out subCode)
+                : byte.TryParse(raw, out subCode);
+            if (!parsed)
+            {
+                _viewModel.AddLogMessage("Usage: npcaction <subcode>  (7=enter barracks, 8=enter refuge)", LogLevel.Warning);
+                return;
+            }
+
+            await _characterService.SendNpcActionRequestAsync(subCode);
+        }
+
+        private async Task HandleGateCommandAsync(string[] args)
+        {
+            if (!IsInGame) { _viewModel.AddLogMessage("Cannot enter gate - not in game.", LogLevel.Warning); return; }
+            if (args.Length != 1 || !ushort.TryParse(args[0], out ushort gateNumber))
+            {
+                _viewModel.AddLogMessage("Usage: gate <gateNumber>", LogLevel.Warning);
+                return;
+            }
+
+            await _characterService.SendEnterGateRequestAsync(gateNumber, 0, 0);
         }
 
         private async Task HandleWhisperCommandAsync(string[] args)
